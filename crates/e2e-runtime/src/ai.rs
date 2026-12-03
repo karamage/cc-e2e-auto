@@ -12,6 +12,7 @@ use crate::claude::{ClaudeProgress, ClaudeRequest, ClaudeResponse, ToolScope, ru
 use crate::prompts::*;
 use anyhow::{Result, anyhow, bail};
 use e2e_core::flow::{Flow, Step, parse_flow, parse_steps_json, serialize_flow, slugify, splice_steps_text};
+use e2e_core::i18n::{Lang, current_lang, pick, tr};
 use e2e_core::lint::lint_flow;
 use e2e_core::report::{RunReport, StepStatus, Triage};
 use e2e_core::scan::RepoScan;
@@ -45,6 +46,7 @@ pub async fn analyze_repo(
     model: Option<String>,
     progress: &ProgressFn,
 ) -> Result<(AppProfile, ClaudeResponse)> {
+    let lang = current_lang();
     let routes: String = scan
         .routes
         .iter()
@@ -53,8 +55,11 @@ pub async fn analyze_repo(
         .collect::<Vec<_>>()
         .join("\n");
     let scripts: String = scan.scripts.iter().map(|(k, v)| format!("- {k}: {v}")).collect::<Vec<_>>().join("\n");
-    let prompt = format!(
-        r#"あなたは E2E テスト設計のエキスパートです。カレントディレクトリのリポジトリ（{name}）の Web アプリを読み解き、E2E テストの計画に必要な情報をまとめてください。
+    let readme = escape_tag(&clip(&scan.readme_excerpt, 1500), "readme");
+    let notice = data_notice(lang);
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テスト設計のエキスパートです。カレントディレクトリのリポジトリ（{name}）の Web アプリを読み解き、E2E テストの計画に必要な情報をまとめてください。
 
 ## 静的スキャンで分かっている事実
 - フレームワーク: {fw}
@@ -84,19 +89,57 @@ README の抜粋:
 </readme>
 {notice}
 "#,
-        name = scan.name,
-        fw = if scan.frameworks.is_empty() { "不明".into() } else { scan.frameworks.join(", ") },
-        pm = scan.package_manager.as_deref().unwrap_or("不明"),
-        dev = if scan.dev_commands.is_empty() { "なし".into() } else { scan.dev_commands.join(" / ") },
-        tests = if scan.existing_tests.is_empty() { "なし".into() } else { scan.existing_tests.iter().take(10).cloned().collect::<Vec<_>>().join(", ") },
-        scripts = if scripts.is_empty() { "（なし）".into() } else { scripts },
-        routes = if routes.is_empty() { "（検出なし）".into() } else { routes },
-        readme = escape_tag(&clip(&scan.readme_excerpt, 1500), "readme"),
-        notice = DATA_NOTICE,
-    );
+            name = scan.name,
+            fw = if scan.frameworks.is_empty() { "不明".into() } else { scan.frameworks.join(", ") },
+            pm = scan.package_manager.as_deref().unwrap_or("不明"),
+            dev = if scan.dev_commands.is_empty() { "なし".into() } else { scan.dev_commands.join(" / ") },
+            tests = if scan.existing_tests.is_empty() { "なし".into() } else { scan.existing_tests.iter().take(10).cloned().collect::<Vec<_>>().join(", ") },
+            scripts = if scripts.is_empty() { "（なし）".into() } else { scripts },
+            routes = if routes.is_empty() { "（検出なし）".into() } else { routes },
+        ),
+        Lang::En => format!(
+            r#"You are an E2E test architecture expert. Inspect the web application in the current repository ({name}) and produce the structured plan needed for E2E testing.
+
+## Facts from static scan
+- Frameworks: {fw}
+- Package manager: {pm}
+- Candidate start commands: {dev}
+- Existing E2E tests: {tests}
+- package.json scripts:
+{scripts}
+- Detected candidate routes (screens):
+{routes}
+
+## Tasks
+1. Read routing, screen components, forms, and API calls via Read / Grep / Glob, and list the key user-facing screens in `screens` (`path` is the actual URL path; use `:id` for dynamic segments).
+2. Provide the local start command in `start`. The runner passes an available port via the `PORT` environment variable, so prefer a command that honors `$PORT` (e.g., `npm run dev -- --port $PORT --strictPort` for Vite, `npm run dev -- -p $PORT` for Next.js). If `$PORT` is not supported, specify the fixed port in `port`. Set `ready_path` to a path that confirms startup.
+3. Describe whether authentication is required and how to authenticate (test accounts, mocks, seeds) in `auth`.
+4. List 5–12 high-value user journeys to protect with E2E tests in `journeys`. Give each a unique lowercase alphanumeric/hyphen `id`. Write `outline` as 3–8 concise steps in English (quote exact on-screen UI text verbatim in quotes). Set `priority` to `high`, `medium`, or `low`.
+5. Put test data prerequisites (seeds, fixed accounts, external API dependencies) in `test_data_notes`, and E2E risks (external payments, email sending, time sensitivity, etc.) in `risks`.
+
+## Constraints
+- Base everything on source files you actually read; never guess. Record supporting files in `screens[].source`.
+- Write all prose output in English. Keep exact on-screen UI text, paths, and commands verbatim (do not translate UI labels).
+- Do not modify any files (read-only).
+
+README excerpt:
+<readme>
+{readme}
+</readme>
+{notice}
+"#,
+            name = scan.name,
+            fw = if scan.frameworks.is_empty() { "Unknown".into() } else { scan.frameworks.join(", ") },
+            pm = scan.package_manager.as_deref().unwrap_or("Unknown"),
+            dev = if scan.dev_commands.is_empty() { "None".into() } else { scan.dev_commands.join(" / ") },
+            tests = if scan.existing_tests.is_empty() { "None".into() } else { scan.existing_tests.iter().take(10).cloned().collect::<Vec<_>>().join(", ") },
+            scripts = if scripts.is_empty() { "(none)".into() } else { scripts },
+            routes = if routes.is_empty() { "(none detected)".into() } else { routes },
+        ),
+    };
     let resp = call(
         ClaudeRequest {
-            purpose: "リポジトリ解析".into(),
+            purpose: pick(lang, "リポジトリ解析", "repository analysis").into(),
             prompt,
             schema: ANALYZE_SCHEMA,
             tools: ToolScope::ReadOnlyRepo,
@@ -180,9 +223,9 @@ pub struct GeneratedFlow {
     pub model: Option<String>,
 }
 
-fn profile_section(profile: Option<&AppProfile>) -> String {
-    match profile {
-        Some(p) => {
+fn profile_section(profile: Option<&AppProfile>, lang: Lang) -> String {
+    match (profile, lang) {
+        (Some(p), Lang::Ja) => {
             let screens: String = p.screens.iter().take(40).map(|sc| format!("- {} {}: {}", sc.path, sc.name, sc.purpose)).collect::<Vec<_>>().join("\n");
             format!(
                 "## アプリの解析結果\n{}\nフレームワーク: {}\n認証: {}（{}）{}\nテストデータ: {}\n画面:\n{}\n",
@@ -195,7 +238,21 @@ fn profile_section(profile: Option<&AppProfile>) -> String {
                 screens
             )
         }
-        None => "## アプリの解析結果\n（未解析。必要ならソースを読んで把握してください）\n".into(),
+        (Some(p), Lang::En) => {
+            let screens: String = p.screens.iter().take(40).map(|sc| format!("- {} {}: {}", sc.path, sc.name, sc.purpose)).collect::<Vec<_>>().join("\n");
+            format!(
+                "## App Analysis Profile\n{}\nFramework: {}\nAuth: {} ({}){}\nTest data: {}\nScreens:\n{}\n",
+                p.summary,
+                p.framework,
+                if p.auth.required { "Required" } else { "Not required" },
+                p.auth.method,
+                if p.auth.notes.is_empty() { String::new() } else { format!(" — {}", p.auth.notes) },
+                p.test_data_notes,
+                screens
+            )
+        }
+        (None, Lang::Ja) => "## アプリの解析結果\n（未解析。必要ならソースを読んで把握してください）\n".into(),
+        (None, Lang::En) => "## App Analysis Profile\n(Not analyzed yet. Read source files as needed to understand the app.)\n".into(),
     }
 }
 
@@ -204,14 +261,21 @@ async fn validated_flow(
     mut req: ClaudeRequest,
     progress: &ProgressFn,
     fallback_id: &str,
+    lang: Lang,
 ) -> Result<GeneratedFlow> {
     let mut last_err = String::new();
     let mut total_cost = 0.0;
     for attempt in 0..2 {
         if attempt == 1 {
-            req.prompt.push_str(&format!(
-                "\n\n## 前回の出力の問題\n前回の YAML は次の理由で読み込めませんでした。DSL リファレンスに従って直し、全文を出し直してください:\n{last_err}\n"
-            ));
+            let retry = match lang {
+                Lang::Ja => format!(
+                    "\n\n## 前回の出力の問題\n前回の YAML は次の理由で読み込めませんでした。DSL リファレンスに従って直し、全文を出し直してください:\n{last_err}\n"
+                ),
+                Lang::En => format!(
+                    "\n\n## Issue with previous output\nThe previous YAML could not be parsed/validated for the following reason. Fix it according to the DSL reference and output the complete YAML again:\n{last_err}\n"
+                ),
+            };
+            req.prompt.push_str(&retry);
         }
         let resp = call(req.clone(), progress).await?;
         total_cost += resp.cost_usd.unwrap_or(0.0);
@@ -244,11 +308,17 @@ async fn validated_flow(
                 });
             }
             Err(e) => {
-                last_err = format!("{}（行 {:?}）", e.message, e.line);
+                last_err = match lang {
+                    Lang::Ja => format!("{}（行 {:?}）", e.message, e.line),
+                    Lang::En => format!("{} (line {:?})", e.message, e.line),
+                };
             }
         }
     }
-    bail!("AI が有効なフローを出力できませんでした: {last_err}")
+    match lang {
+        Lang::Ja => bail!("AI が有効なフローを出力できませんでした: {last_err}"),
+        Lang::En => bail!("AI failed to produce a valid flow: {last_err}"),
+    }
 }
 
 fn normalize_yaml(yaml: &str) -> String {
@@ -268,8 +338,9 @@ pub struct GenerateInput<'a> {
 }
 
 pub async fn generate_flow(input: GenerateInput<'_>, progress: &ProgressFn) -> Result<GeneratedFlow> {
-    let goal = match input.journey {
-        Some(j) => format!(
+    let lang = current_lang();
+    let goal = match (input.journey, lang) {
+        (Some(j), Lang::Ja) => format!(
             "ジャーニー「{}」（id: {}、優先度: {}）\n理由: {}\n手順の概略:\n{}\n{}",
             j.title,
             j.id,
@@ -278,14 +349,28 @@ pub async fn generate_flow(input: GenerateInput<'_>, progress: &ProgressFn) -> R
             j.outline.iter().map(|o| format!("- {o}")).collect::<Vec<_>>().join("\n"),
             if input.request.trim().is_empty() { String::new() } else { format!("\n追加の要望: {}", input.request) }
         ),
-        None => input.request.to_string(),
+        (Some(j), Lang::En) => format!(
+            "Journey \"{}\" (id: {}, priority: {})\nRationale: {}\nOutline:\n{}\n{}",
+            j.title,
+            j.id,
+            j.priority,
+            j.rationale,
+            j.outline.iter().map(|o| format!("- {o}")).collect::<Vec<_>>().join("\n"),
+            if input.request.trim().is_empty() { String::new() } else { format!("\nAdditional request: {}", input.request) }
+        ),
+        (None, _) => input.request.to_string(),
     };
-    let prompt = format!(
-        r#"あなたは E2E テストを書くシニア QA エンジニアです。次のテスト対象を、下の DSL でフローとして書いてください。
+    let dsl = dsl_reference(lang);
+    let notice = data_notice(lang);
+    let profile = profile_section(input.profile, lang);
+    let goal_esc = escape_tag(&goal, "goal");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストを書くシニア QA エンジニアです。次のテスト対象を、下の DSL でフローとして書いてください。
 
 ## テスト対象
 <goal>
-{goal}
+{goal_esc}
 </goal>
 
 {profile}
@@ -298,23 +383,47 @@ pub async fn generate_flow(input: GenerateInput<'_>, progress: &ProgressFn) -> R
 
 {dsl}
 ## 制約
-- 出力の `yaml` はフロー YAML の全文だけ（コードフェンス無し）。タイトル・説明・act / assert は日本語。
+- 出力の `yaml` はフロー YAML の全文だけ（コードフェンス無し）。タイトル・説明・act / assert・summary・assumptions は日本語。
 - 画面に表示される文言は翻訳・言い換えせず原文どおりに書く。
 - ファイルは変更しない（読み取り専用）。
 {base}{notice}
 "#,
-        goal = escape_tag(&goal, "goal"),
-        profile = profile_section(input.profile),
-        existing = if input.existing_ids.is_empty() { "なし".into() } else { input.existing_ids.join(", ") },
-        jid = input.journey.map(|j| format!("。可能なら `{}` を使う", j.id)).unwrap_or_default(),
-        dsl = DSL_REFERENCE,
-        base = input.base_url.map(|b| format!("- アプリは {b} で動いている。open にはパスを書く。\n")).unwrap_or_default(),
-        notice = DATA_NOTICE,
-    );
+            existing = if input.existing_ids.is_empty() { "なし".into() } else { input.existing_ids.join(", ") },
+            jid = input.journey.map(|j| format!("。可能なら `{}` を使う", j.id)).unwrap_or_default(),
+            base = input.base_url.map(|b| format!("- アプリは {b} で動いている。open にはパスを書く。\n")).unwrap_or_default(),
+        ),
+        Lang::En => format!(
+            r#"You are a senior QA engineer writing E2E tests. Write a flow for the test target below using the Flow DSL.
+
+## Test Target
+<goal>
+{goal_esc}
+</goal>
+
+{profile}
+## Authoring Process
+1. Read the relevant screen components, routing, and forms using Read / Grep to verify exact button text, labels, headings, ARIA roles, and data-testid attributes.
+2. Write deterministic steps (`role`+`name` / `label` / `testId`) for every element you can confirm from source. Use `act` only for interactions that cannot be determined ahead of time.
+3. Add user-visible verification steps after each logical group of actions, and always end by verifying the journey goal.
+4. Put test data assumptions (such as login credentials) into `vars` and `${{env.NAME}}`, and document them in `assumptions`.
+5. Choose a lowercase alphanumeric/hyphen `id` that does not collide with existing IDs ({existing}){jid}.
+
+{dsl}
+## Constraints
+- Output `yaml` as the full Flow YAML text only (no markdown code fences). Write `title`, `description`, `act`, `assert`, `summary`, and `assumptions` in English.
+- Keep exact on-screen UI text verbatim in locators (`name`, `label`, `text`, etc.) — never translate or paraphrase UI strings.
+- Do not modify any files (read-only).
+{base}{notice}
+"#,
+            existing = if input.existing_ids.is_empty() { "none".into() } else { input.existing_ids.join(", ") },
+            jid = input.journey.map(|j| format!(". Prefer `{}` if available", j.id)).unwrap_or_default(),
+            base = input.base_url.map(|b| format!("- The app runs at {b}. Use relative paths in `open`.\n")).unwrap_or_default(),
+        ),
+    };
     let fallback = input.journey.map(|j| j.id.clone()).unwrap_or_else(|| "new-flow".into());
     validated_flow(
         ClaudeRequest {
-            purpose: "フロー作成".into(),
+            purpose: pick(lang, "フロー作成", "flow generation").into(),
             prompt,
             schema: FLOW_SCHEMA,
             tools: ToolScope::ReadOnlyRepo,
@@ -325,6 +434,7 @@ pub async fn generate_flow(input: GenerateInput<'_>, progress: &ProgressFn) -> R
         },
         progress,
         &fallback,
+        lang,
     )
     .await
 }
@@ -340,20 +450,27 @@ pub async fn edit_flow(
     model: Option<String>,
     progress: &ProgressFn,
 ) -> Result<GeneratedFlow> {
-    let prompt = format!(
-        r#"あなたは E2E テストを書くシニア QA エンジニアです。次のフローを、指示に従って書き換えてください。
+    let lang = current_lang();
+    let dsl = dsl_reference(lang);
+    let notice = data_notice(lang);
+    let prof = profile_section(profile, lang);
+    let inst_esc = escape_tag(instruction, "instruction");
+    let cur_esc = escape_tag(current_yaml, "flow");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストを書くシニア QA エンジニアです。次のフローを、指示に従って書き換えてください。
 
 ## 指示
 <instruction>
-{instruction}
+{inst_esc}
 </instruction>
 {selection}
 ## 現在のフロー（{flow_id}）
 <flow>
-{current}
+{cur_esc}
 </flow>
 
-{profile}
+{prof}
 ## 書き換えの方針
 - 指示に関係しない部分は変えない（差分を最小にする）。
 - 新しい要素を参照するときは、ソースを Read / Grep で読んで実際の文言・ロールを確かめる。
@@ -361,21 +478,43 @@ pub async fn edit_flow(
 
 {dsl}
 ## 制約
-- 出力の `yaml` は書き換え後のフロー全文（コードフェンス無し）。`summary` に変更点を 1〜3 文で書く。
+- 出力の `yaml` は書き換え後のフロー全文（コードフェンス無し）。`summary` に変更点を日本語で 1〜3 文で書く。
 - ファイルは変更しない（読み取り専用）。
 {notice}
 "#,
-        instruction = escape_tag(instruction, "instruction"),
-        selection = selection.filter(|x| !x.trim().is_empty()).map(|sel| format!("\n## 特に対象とする部分（エディタで選択中）\n<selection>\n{}\n</selection>\n", escape_tag(sel, "selection"))).unwrap_or_default(),
-        flow_id = flow_id,
-        current = escape_tag(current_yaml, "flow"),
-        profile = profile_section(profile),
-        dsl = DSL_REFERENCE,
-        notice = DATA_NOTICE,
-    );
+            selection = selection.filter(|x| !x.trim().is_empty()).map(|sel| format!("\n## 特に対象とする部分（エディタで選択中）\n<selection>\n{}\n</selection>\n", escape_tag(sel, "selection"))).unwrap_or_default(),
+        ),
+        Lang::En => format!(
+            r#"You are a senior QA engineer editing an E2E test flow. Update the flow below according to the instruction.
+
+## Instruction
+<instruction>
+{inst_esc}
+</instruction>
+{selection}
+## Current Flow ({flow_id})
+<flow>
+{cur_esc}
+</flow>
+
+{prof}
+## Editing Guidelines
+- Keep changes minimal; do not touch unrelated parts of the flow.
+- When referencing new UI elements, read the source code with Read / Grep to verify exact text and roles.
+- Keep `id` as `{flow_id}`.
+
+{dsl}
+## Constraints
+- Output `yaml` as the complete updated flow (no markdown code fences). Summarize the changes in 1–3 English sentences in `summary`.
+- Do not modify any files (read-only).
+{notice}
+"#,
+            selection = selection.filter(|x| !x.trim().is_empty()).map(|sel| format!("\n## Focus Area (Editor Selection)\n<selection>\n{}\n</selection>\n", escape_tag(sel, "selection"))).unwrap_or_default(),
+        ),
+    };
     let mut out = validated_flow(
         ClaudeRequest {
-            purpose: "フロー編集".into(),
+            purpose: pick(lang, "フロー編集", "flow edit").into(),
             prompt,
             schema: FLOW_SCHEMA,
             tools: ToolScope::ReadOnlyRepo,
@@ -386,6 +525,7 @@ pub async fn edit_flow(
         },
         progress,
         flow_id,
+        lang,
     )
     .await?;
     out.id = flow_id.to_string();
@@ -421,30 +561,48 @@ pub async fn review_flow(
     model: Option<String>,
     progress: &ProgressFn,
 ) -> Result<ReviewResult> {
+    let lang = current_lang();
     let lint = match parse_flow(flow_id, yaml) {
         Ok(f) => lint_flow(&f, None)
             .diagnostics
             .iter()
-            .map(|d| format!("- [{:?}] {}{}: {}", d.severity, d.code, d.step.map(|s| format!(" (ステップ {})", s + 1)).unwrap_or_default(), d.message))
+            .map(|d| {
+                let step_label = d.step.map(|s| match lang {
+                    Lang::Ja => format!(" (ステップ {})", s + 1),
+                    Lang::En => format!(" (step {})", s + 1),
+                }).unwrap_or_default();
+                format!("- [{:?}] {}{}: {}", d.severity, d.code, step_label, d.message)
+            })
             .collect::<Vec<_>>()
             .join("\n"),
-        Err(e) => format!("- パースエラー: {}", e.message),
+        Err(e) => match lang {
+            Lang::Ja => format!("- パースエラー: {}", e.message),
+            Lang::En => format!("- Parse error: {}", e.message),
+        },
     };
     let run = last_run.map(|r| {
         let steps: String = r.steps.iter().map(|st| format!("  {}. [{:?}/{:?}] {}{}", st.index + 1, st.status, st.source, st.label, st.error.as_ref().map(|e| format!(" — {e}")).unwrap_or_default())).collect::<Vec<_>>().join("\n");
-        format!("## 直近の実行結果（{:?}）\n{steps}\n", r.status)
+        match lang {
+            Lang::Ja => format!("## 直近の実行結果（{:?}）\n{steps}\n", r.status),
+            Lang::En => format!("## Latest Run Result ({:?})\n{steps}\n", r.status),
+        }
     }).unwrap_or_default();
-    let prompt = format!(
-        r#"あなたは E2E テストのレビュアーです。テストを書いた人とは別の立場で、問題を探すつもりでフロー「{flow_id}」をレビューしてください。
+    let dsl = dsl_reference(lang);
+    let notice = data_notice(lang);
+    let prof = profile_section(profile, lang);
+    let yaml_esc = escape_tag(yaml, "flow");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストのレビュアーです。テストを書いた人とは別の立場で、問題を探すつもりでフロー「{flow_id}」をレビューしてください。
 
 <flow>
-{yaml}
+{yaml_esc}
 </flow>
 
 ## 静的診断の結果
 {lint}
 {run}
-{profile}
+{prof}
 ## 観点
 - ジャーニーのゴールを本当に確かめているか（検証が弱い・見た目だけ・常に通る検証は blocker）。
 - 要素の指定が実際のソースの文言・ロールと一致しているか（Read / Grep で確かめる。食い違いは blocker）。
@@ -455,24 +613,49 @@ pub async fn review_flow(
 - ステップの粒度が適切か（1 つの act に複数の目的を詰めていないか）。
 
 ## 出力
-- `findings`: blocker（テストとして誤り・偽陽性/偽陰性）/ should（壊れやすさ・保守性）/ nit（好み）。step は 1 始まり。
+- `findings`: blocker（テストとして誤り・偽陽性/偽陰性）/ should（壊れやすさ・保守性）/ nit（好み）。step は 1 始まり。日本語で書く。
 - `score`: 0〜100（E2E テストとしての信頼性。blocker があれば 60 未満）。
 - `revised_yaml`: blocker と should をすべて直したフロー全文。直すものが無ければ空文字。指摘と関係ない部分は変えない。
 
 {dsl}
 {notice}
 "#,
-        flow_id = flow_id,
-        yaml = escape_tag(yaml, "flow"),
-        lint = if lint.is_empty() { "（指摘なし）".into() } else { lint },
-        run = run,
-        profile = profile_section(profile),
-        dsl = DSL_REFERENCE,
-        notice = DATA_NOTICE,
-    );
+            lint = if lint.is_empty() { "（指摘なし）".into() } else { lint },
+        ),
+        Lang::En => format!(
+            r#"You are an independent E2E test reviewer. Critically review flow `{flow_id}` to find reliability, accuracy, and maintainability issues.
+
+<flow>
+{yaml_esc}
+</flow>
+
+## Static Diagnostics
+{lint}
+{run}
+{prof}
+## Review Criteria
+- Does it truly verify the user journey goal? (Weak, superficial, or always-passing assertions are `blocker`.)
+- Do locators match the actual UI text and roles in source code? (Verify with Read / Grep; mismatches are `blocker`.)
+- Is every `act` followed by a verification step so its recording can be cached?
+- Is it independent of prior test state, data ordering, and wall-clock time? Are secrets free of hardcoding?
+- Does it avoid brittle selectors (`css`, `nth`, overly long exact text)?
+- Can any natural-language `assert` be replaced with a deterministic `expect` (`should`)?
+- Is step granularity appropriate (each `act` focused on one clear goal)?
+
+## Output
+- `summary` and `findings`: write in English. Severities: `blocker` (incorrect test / false positive or negative), `should` (brittleness / maintainability), `nit` (minor preference). `step` is 1-based.
+- `score`: 0–100 reliability score (below 60 if any `blocker` exists).
+- `revised_yaml`: full revised flow YAML fixing all `blocker` and `should` findings, or empty string if no fixes are needed. Do not touch unrelated parts.
+
+{dsl}
+{notice}
+"#,
+            lint = if lint.is_empty() { "(no diagnostics)".into() } else { lint },
+        ),
+    };
     let resp = call(
         ClaudeRequest {
-            purpose: "フローレビュー".into(),
+            purpose: pick(lang, "フローレビュー", "flow review").into(),
             prompt,
             schema: REVIEW_SCHEMA,
             tools: ToolScope::ReadOnlyRepo,
@@ -532,24 +715,40 @@ pub struct ActInput<'a> {
 }
 
 pub async fn resolve_act(input: ActInput<'_>, progress: &ProgressFn) -> Result<ActDecision> {
+    let lang = current_lang();
     let history = if input.history.is_empty() {
-        "（まだ何もしていません）".to_string()
+        pick(lang, "（まだ何もしていません）", "(none yet)").to_string()
     } else {
         input
             .history
             .iter()
-            .map(|(st, r)| format!("- {} → {}", st.kind.describe(), match r { Ok(()) => "成功".to_string(), Err(e) => format!("失敗: {e}") }))
+            .map(|(st, r)| {
+                let res_txt = match (r, lang) {
+                    (Ok(()), Lang::Ja) => "成功".to_string(),
+                    (Ok(()), Lang::En) => "succeeded".to_string(),
+                    (Err(e), Lang::Ja) => format!("失敗: {e}"),
+                    (Err(e), Lang::En) => format!("failed: {e}"),
+                };
+                format!("- {} → {res_txt}", st.kind.describe())
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
     let prior: String = input.flow.steps.iter().take(input.step_index).map(|st| format!("- {}", st.kind.describe())).collect::<Vec<_>>().join("\n");
-    let shot = input.screenshot.map(|p| format!("\n画面のスクリーンショット: {}（アクセシビリティツリーで判断できないときだけ Read で見る）\n", p.display())).unwrap_or_default();
-    let prompt = format!(
-        r#"あなたは E2E テストの実行エージェントです。ブラウザの現在の画面を見て、次の指示を達成する操作を決定論的ステップで出してください。
+    let shot = input.screenshot.map(|p| match lang {
+        Lang::Ja => format!("\n画面のスクリーンショット: {}（アクセシビリティツリーで判断できないときだけ Read で見る）\n", p.display()),
+        Lang::En => format!("\nPage screenshot: {} (use Read only if the accessibility tree is insufficient)\n", p.display()),
+    }).unwrap_or_default();
+    let notice = data_notice(lang);
+    let inst_esc = escape_tag(input.instruction, "instruction");
+    let aria_esc = escape_tag(&clip(input.aria, 24_000), "aria");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストの実行エージェントです。ブラウザの現在の画面を見て、次の指示を達成する操作を決定論的ステップで出してください。
 
 ## 指示
 <instruction>
-{instruction}
+{inst_esc}
 </instruction>
 
 ## フロー「{title}」でこれまでに実行したステップ
@@ -564,7 +763,7 @@ URL: {url}
 {shot}
 アクセシビリティツリー（Playwright の aria snapshot）:
 <aria>
-{aria}
+{aria_esc}
 </aria>
 
 ## 出力
@@ -588,17 +787,63 @@ URL: {url}
 - 検証ステップ（expect / wait / assert）は出さない。
 {notice}
 "#,
-        instruction = escape_tag(input.instruction, "instruction"),
-        title = input.flow.title,
-        prior = if prior.is_empty() { "（なし）".into() } else { prior },
-        history = history,
-        url = input.url,
-        ptitle = input.title,
-        shot = shot,
-        aria = escape_tag(&clip(input.aria, 24_000), "aria"),
-        vars = if input.vars_hint.is_empty() { "なし" } else { input.vars_hint },
-        notice = DATA_NOTICE,
-    );
+            title = input.flow.title,
+            prior = if prior.is_empty() { "（なし）".into() } else { prior },
+            url = input.url,
+            ptitle = input.title,
+            vars = if input.vars_hint.is_empty() { "なし" } else { input.vars_hint },
+        ),
+        Lang::En => format!(
+            r#"You are an E2E test execution agent. Inspect the current browser state and emit deterministic steps to accomplish the instruction below.
+
+## Instruction
+<instruction>
+{inst_esc}
+</instruction>
+
+## Steps Already Run in Flow "{title}"
+{prior}
+
+## Actions Already Taken for This Instruction
+{history}
+
+## Current Page
+URL: {url}
+Title: {ptitle}
+{shot}
+Accessibility tree (Playwright aria snapshot):
+<aria>
+{aria_esc}
+</aria>
+
+## Output
+- If the instruction is not yet complete, return `status: "actions"` with the next deterministic steps in `steps`. Stop after any action that navigates or opens a dialog (decide next steps after observing the updated screen). You may batch form fills and clicks on the same screen.
+- If the instruction is already complete, return `status: "done"` with an empty `steps` array.
+- If it cannot be completed from this screen (missing element, error state, etc.), return `status: "impossible"` and explain why in `reason`.
+- Write `reason` in 1–2 concise English sentences.
+
+## Step JSON Format (same as one DSL step)
+- {{"click": {{"role": "button", "name": "Save"}}}}
+- {{"fill": {{"label": "Email", "value": "user@example.com"}}}}
+- {{"fill": {{"role": "textbox", "name": "Search", "value": "abc"}}}}
+- {{"select": {{"label": "Country", "option": "Japan"}}}}
+- {{"press": {{"role": "textbox", "name": "Search", "key": "Enter"}}}} / {{"press": "Escape"}}
+- {{"check": {{"role": "checkbox", "name": "I agree"}}}}
+- {{"hover": {{"role": "link", "name": "Menu"}}}}
+- {{"open": "/path"}}
+- {{"click": {{"role": "button", "name": "Delete", "within": {{"role": "row", "name": "Item A"}}}}}}
+- Use the exact `role` and verbatim `name` from the aria snapshot (never translate UI labels). When role+name is not unique, scope with `within` (row / listitem / dialog / region). Avoid `css` and `nth` unless unavoidable.
+- Keep variable placeholders like `${{name}}` / `${{env.NAME}}` in input values (available variables: {vars}). Never guess secret values.
+- Do not emit verification steps (`expect` / `wait` / `assert`).
+{notice}
+"#,
+            title = input.flow.title,
+            prior = if prior.is_empty() { "(none)".into() } else { prior },
+            url = input.url,
+            ptitle = input.title,
+            vars = if input.vars_hint.is_empty() { "none" } else { input.vars_hint },
+        ),
+    };
     let mut add_dirs = Vec::new();
     let tools = match input.screenshot {
         Some(p) => {
@@ -610,7 +855,7 @@ URL: {url}
         None => ToolScope::None,
     };
     let mut req = ClaudeRequest {
-        purpose: "act の解決".into(),
+        purpose: pick(lang, "act の解決", "resolve act").into(),
         prompt,
         schema: ACT_SCHEMA,
         tools,
@@ -629,16 +874,29 @@ URL: {url}
                 let bad = steps.iter().find(|st| st.kind.is_verification() || st.kind.is_ai());
                 if let Some(b) = bad
                     && attempt == 0 {
-                        req.prompt.push_str(&format!("\n\n前回の出力に操作以外のステップ（{}）が含まれていました。操作ステップだけを出してください。\n", b.kind.keyword()));
+                        let msg = match lang {
+                            Lang::Ja => format!("\n\n前回の出力に操作以外のステップ（{}）が含まれていました。操作ステップだけを出してください。\n", b.kind.keyword()),
+                            Lang::En => format!("\n\nYour previous output contained a non-action step ({}). Emit action steps only.\n", b.kind.keyword()),
+                        };
+                        req.prompt.push_str(&msg);
                         continue;
                     }
                 let steps = steps.into_iter().filter(|st| !st.kind.is_verification() && !st.kind.is_ai()).collect();
                 return Ok(ActDecision { status, steps, reason, response: resp });
             }
             Err(e) if attempt == 0 => {
-                req.prompt.push_str(&format!("\n\n前回の steps は次の理由で読めませんでした。形式を直してください: {e}\n"));
+                let msg = match lang {
+                    Lang::Ja => format!("\n\n前回の steps は次の理由で読めませんでした。形式を直してください: {e}\n"),
+                    Lang::En => format!("\n\nYour previous `steps` could not be parsed: {e}. Fix the format.\n"),
+                };
+                req.prompt.push_str(&msg);
             }
-            Err(e) => return Err(anyhow!("AI の出力したステップを読めません: {e}")),
+            Err(e) => {
+                return Err(match lang {
+                    Lang::Ja => anyhow!("AI の出力したステップを読めません: {e}"),
+                    Lang::En => anyhow!("Failed to parse steps from AI output: {e}"),
+                });
+            }
         }
     }
     unreachable!()
@@ -662,12 +920,17 @@ pub async fn judge_assert(
     model: Option<String>,
     progress: &ProgressFn,
 ) -> Result<AssertVerdict> {
-    let prompt = format!(
-        r#"あなたは E2E テストの判定者です。ブラウザの現在の画面が、次の主張を満たしているかを厳密に判定してください。
+    let lang = current_lang();
+    let notice = data_notice(lang);
+    let claim_esc = escape_tag(claim, "claim");
+    let aria_esc = escape_tag(&clip(aria, 24_000), "aria");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストの判定者です。ブラウザの現在の画面が、次の主張を満たしているかを厳密に判定してください。
 
 ## 主張
 <claim>
-{claim}
+{claim_esc}
 </claim>
 
 ## 現在の画面
@@ -676,7 +939,7 @@ URL: {url}
 スクリーンショット: {shot}（必ず Read で見る）
 アクセシビリティツリー:
 <aria>
-{aria}
+{aria_esc}
 </aria>
 
 ## 判定の基準
@@ -685,16 +948,37 @@ URL: {url}
 - `harden`: 同じ主張を AI 無しで確かめられる決定論的な expect ステップ（JSON）を 1〜3 個。aria snapshot に現れる role / name / テキストをそのまま使う。例: {{"expect": {{"role": "heading", "name": "注文完了"}}}}、{{"expect": {{"role": "status", "contains": "保存しました"}}}}、{{"expect": {{"url": "/orders/complete"}}}}。主張が満たされていないときも、満たされていれば成り立つはずの expect を出す。決定論的に表せないなら空配列。
 {notice}
 "#,
-        claim = escape_tag(claim, "claim"),
-        url = url,
-        title = title,
-        shot = screenshot.display(),
-        aria = escape_tag(&clip(aria, 24_000), "aria"),
-        notice = DATA_NOTICE,
-    );
+            shot = screenshot.display(),
+        ),
+        Lang::En => format!(
+            r#"You are an E2E test judge. Strictly determine whether the current browser screen satisfies the claim below.
+
+## Claim
+<claim>
+{claim_esc}
+</claim>
+
+## Current Page
+URL: {url}
+Title: {title}
+Screenshot: {shot} (always inspect with Read)
+Accessibility tree:
+<aria>
+{aria_esc}
+</aria>
+
+## Judging Criteria
+- Set `pass: true` ONLY when every part of the claim is clearly confirmed on screen. Set `false` if ambiguous, partial, or unconfirmed.
+- Write `reason` in 1–3 English sentences explaining the verdict. Quote supporting on-screen text/elements verbatim in `evidence`.
+- `harden`: provide 1–3 deterministic `expect` steps (JSON) that verify the same claim without AI, using exact roles/names/text from the aria snapshot. Examples: {{"expect": {{"role": "heading", "name": "Order complete"}}}}, {{"expect": {{"role": "status", "contains": "Saved"}}}}, {{"expect": {{"url": "/orders/complete"}}}}. Even when `pass` is false, suggest the `expect` steps that would hold if the claim were satisfied. Return an empty array if it cannot be expressed deterministically.
+{notice}
+"#,
+            shot = screenshot.display(),
+        ),
+    };
     let resp = call(
         ClaudeRequest {
-            purpose: "assert の判定".into(),
+            purpose: pick(lang, "assert の判定", "judge assert").into(),
             prompt,
             schema: ASSERT_SCHEMA,
             tools: ToolScope::ReadOnlyImages,
@@ -733,21 +1017,27 @@ pub async fn triage_failure(
     model: Option<String>,
     progress: &ProgressFn,
 ) -> Result<(Triage, ClaudeResponse)> {
+    let lang = current_lang();
     let failed = report.steps.iter().find(|s| s.status == StepStatus::Failed);
+    let err_label = pick(lang, "エラー", "Error");
     let steps: String = report
         .steps
         .iter()
-        .map(|st| format!("{}. [{:?}/{:?}] {}{}{}", st.index + 1, st.status, st.source, st.label, st.error.as_ref().map(|e| format!("\n   エラー: {e}")).unwrap_or_default(), st.ai_reason.as_ref().map(|r| format!("\n   AI: {r}")).unwrap_or_default()))
+        .map(|st| format!("{}. [{:?}/{:?}] {}{}{}", st.index + 1, st.status, st.source, st.label, st.error.as_ref().map(|e| format!("\n   {err_label}: {e}")).unwrap_or_default(), st.ai_reason.as_ref().map(|r| format!("\n   AI: {r}")).unwrap_or_default()))
         .collect::<Vec<_>>()
         .join("\n");
     let console: String = report.console_errors.iter().take(20).map(|c| format!("- [{}] {}", c.level, c.text)).collect::<Vec<_>>().join("\n");
     let shot = failed.and_then(|f| f.screenshot.as_ref()).map(|p| run_dir.join(p));
-    let prompt = format!(
-        r#"あなたは E2E テストの失敗を切り分けるエンジニアです。次の実行が失敗した原因を判定してください。
+    let notice = data_notice(lang);
+    let flow_esc = escape_tag(&report.flow_text, "flow");
+    let aria_esc = escape_tag(&clip(aria_at_failure, 16_000), "aria");
+    let prompt = match lang {
+        Lang::Ja => format!(
+            r#"あなたは E2E テストの失敗を切り分けるエンジニアです。次の実行が失敗した原因を判定してください。
 
 ## フロー
 <flow>
-{flow}
+{flow_esc}
 </flow>
 
 ## 実行結果（{status:?}、baseURL {base}）
@@ -760,7 +1050,7 @@ pub async fn triage_failure(
 {shot}
 アクセシビリティツリー:
 <aria>
-{aria}
+{aria_esc}
 </aria>
 
 ## 判定
@@ -768,21 +1058,52 @@ pub async fn triage_failure(
 - `app_bug`: アプリが期待どおりに動いていない（エラー表示・機能が動かない・コンソールの例外）。`bug_report` に再現手順・期待結果・実際の結果を Markdown で書く。
 - `flaky`: タイミング依存。`fixed_yaml` に待機（wait / expect）を足した版を書く。
 - `environment`: サーバー未起動・ネットワーク・認証情報の不足など。
-- ソースを Read / Grep で読み、アプリの意図した挙動を確かめてから判定する。`evidence` に根拠（ファイルと行、画面の文言）を挙げる。
+- ソースを Read / Grep で読み、アプリの意図した挙動を確かめてから判定する。`summary`・`evidence`・`bug_report` は日本語で書き、`evidence` に根拠（ファイルと行、画面の文言）を挙げる。
 {notice}
 "#,
-        flow = escape_tag(&report.flow_text, "flow"),
-        status = report.status,
-        base = report.base_url,
-        steps = steps,
-        console = if console.is_empty() { "（なし）".into() } else { console },
-        shot = shot.as_ref().map(|p| format!("スクリーンショット: {}（Read で見る）", p.display())).unwrap_or_else(|| "（スクリーンショットなし）".into()),
-        aria = escape_tag(&clip(aria_at_failure, 16_000), "aria"),
-        notice = DATA_NOTICE,
-    );
+            status = report.status,
+            base = report.base_url,
+            console = if console.is_empty() { "（なし）".into() } else { console },
+            shot = shot.as_ref().map(|p| format!("スクリーンショット: {}（Read で見る）", p.display())).unwrap_or_else(|| "（スクリーンショットなし）".into()),
+        ),
+        Lang::En => format!(
+            r#"You are an engineer triaging a failed E2E test run. Determine the root cause of the failure below.
+
+## Flow
+<flow>
+{flow_esc}
+</flow>
+
+## Run Result ({status:?}, baseURL {base})
+{steps}
+
+## Browser Console Errors
+{console}
+
+## Screen at Failure
+{shot}
+Accessibility tree:
+<aria>
+{aria_esc}
+</aria>
+
+## Verdict Categories
+- `test_bug`: The test flow is wrong (mismatched text/role, missing steps, overly strict assertion). Provide the full fixed flow YAML in `fixed_yaml`.
+- `app_bug`: The application did not behave as intended (error UI, broken feature, console exception). Write reproduction steps, expected behavior, and actual behavior as Markdown in `bug_report`.
+- `flaky`: Timing or race condition. Provide a fixed flow YAML with appropriate `wait` / `expect` steps in `fixed_yaml`.
+- `environment`: Server not running, network error, missing credentials, etc.
+- Read the source code via Read / Grep to verify the intended app behavior before deciding. Write `summary`, `evidence`, and `bug_report` in English, citing file paths/lines and verbatim UI text in `evidence`.
+{notice}
+"#,
+            status = report.status,
+            base = report.base_url,
+            console = if console.is_empty() { "(none)".into() } else { console },
+            shot = shot.as_ref().map(|p| format!("Screenshot: {} (inspect with Read)", p.display())).unwrap_or_else(|| "(no screenshot)".into()),
+        ),
+    };
     let resp = call(
         ClaudeRequest {
-            purpose: "失敗のトリアージ".into(),
+            purpose: pick(lang, "失敗のトリアージ", "failure triage").into(),
             prompt,
             schema: TRIAGE_SCHEMA,
             tools: ToolScope::ReadOnlyRepo,
@@ -810,11 +1131,11 @@ pub async fn triage_failure(
 /// 自然言語 assert を Harden 案の expect で置き換えた YAML を作る。
 pub fn harden_flow_text(flow: &Flow, flow_text: Option<&str>, step_index: usize, replacement: &[Step]) -> Result<String> {
     if replacement.is_empty() {
-        bail!("置き換える expect がありません");
+        bail!("{}", tr("置き換える expect がありません", "No replacement `expect` steps provided"));
     }
     let mut f = flow.clone();
     if step_index >= f.steps.len() {
-        bail!("ステップ番号が範囲外です");
+        bail!("{}", tr("ステップ番号が範囲外です", "Step index is out of range"));
     }
     let original = f.steps[step_index].clone();
     let comment = format!("hardened: {}", original.kind.describe());
@@ -834,10 +1155,10 @@ pub fn harden_flow_text(flow: &Flow, flow_text: Option<&str>, step_index: usize,
 /// キャッシュ済み act を決定論的ステップに展開した YAML を作る（act の固定化）。
 pub fn inline_act_text(flow: &Flow, flow_text: Option<&str>, step_index: usize, steps: &[Step]) -> Result<String> {
     if steps.is_empty() {
-        bail!("展開する記録がありません");
+        bail!("{}", tr("展開する記録がありません", "No recorded steps to inline"));
     }
     if step_index >= flow.steps.len() {
-        bail!("ステップ番号が範囲外です");
+        bail!("{}", tr("ステップ番号が範囲外です", "Step index is out of range"));
     }
     let mut f = flow.clone();
     let original = f.steps[step_index].clone();

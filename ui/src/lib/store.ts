@@ -1,6 +1,22 @@
 // アプリ全体の状態（小さな外部ストア + useSyncExternalStore）。
 import { useSyncExternalStore } from 'react';
-import type { Job, RunStatus, StateInfo, StepResult, Workspace } from './types';
+import type { Job, Lang, LangPref, RunStatus, StateInfo, StepResult, Workspace } from './types';
+
+function initialLangPref(): LangPref {
+  try {
+    const v = localStorage.getItem('cc-e2e-lang');
+    if (v === 'ja' || v === 'en' || v === 'auto') return v;
+  } catch { /* ignore */ }
+  return 'auto';
+}
+function initialLang(pref: LangPref): Lang {
+  if (pref === 'ja' || pref === 'en') return pref;
+  if (typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja')) return 'ja';
+  return 'en';
+}
+const initPref = initialLangPref();
+const initLang = initialLang(initPref);
+if (typeof document !== 'undefined') document.documentElement.lang = initLang;
 
 export type TabKind = 'overview' | 'flow' | 'run' | 'settings';
 export interface Tab { key: string; kind: TabKind; id: string; title: string }
@@ -38,6 +54,8 @@ export interface DialogReq {
 
 export interface AppState {
   info: StateInfo | null;
+  lang: Lang;
+  langPref: LangPref;
   repo: string | null;
   ws: Workspace | null;
   jobs: Job[];
@@ -61,7 +79,7 @@ export interface AppState {
 }
 
 let state: AppState = {
-  info: null, repo: null, ws: null, jobs: [], live: {}, latestRunByFlow: {}, tabs: [], activeTab: null, drafts: {},
+  info: null, lang: initLang, langPref: initPref, repo: null, ws: null, jobs: [], live: {}, latestRunByFlow: {}, tabs: [], activeTab: null, drafts: {},
   activity: 'explorer', sidebar: true, aiPanel: true, bottom: false, bottomTab: 'activity', aiJob: null, palette: false,
   diff: null, toasts: [], focusStep: null, inlineEdit: false, dialog: null,
 };

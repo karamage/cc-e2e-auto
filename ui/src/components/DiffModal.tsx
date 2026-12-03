@@ -2,11 +2,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, FilePlus2, GitCompare, X } from 'lucide-react';
 import { applyDiff } from '../lib/actions';
+import { useI18n } from '../lib/i18n';
 import { setState, useStore } from '../lib/store';
 import { diffStats, lineDiff } from '../lib/diff';
 import { Button, Kbd } from './ui';
 
 export function DiffModal() {
+  const { t } = useI18n();
   const diff = useStore((s) => s.diff);
   const [busy, setBusy] = useState(false);
   const lines = useMemo(() => (diff ? lineDiff(diff.before, diff.after) : []), [diff]);
@@ -42,7 +44,7 @@ export function DiffModal() {
             {diff.summary && <p className="mt-0.5 text-[12.5px] text-fg-2">{diff.summary}</p>}
           </div>
           <span className="shrink-0 font-mono text-[12px]"><span className="text-pass">+{stats.add}</span> <span className="text-fail">−{stats.del}</span></span>
-          <button type="button" onClick={() => setState({ diff: null })} aria-label="閉じる" className="text-mute hover:text-fg"><X size={16} /></button>
+          <button type="button" onClick={() => setState({ diff: null })} aria-label={t('common.close')} className="text-mute hover:text-fg"><X size={16} /></button>
         </div>
         {(diff.notes?.length ?? 0) > 0 && (
           <ul className="space-y-0.5 border-b border-line bg-ink-2/50 px-4 py-2 text-[12px] text-fg-2">
@@ -61,11 +63,11 @@ export function DiffModal() {
         </div>
         <div className="flex items-center gap-3 border-t border-line px-4 py-3">
           <div className="min-w-0 flex-1 text-[11.5px] text-mute">
-            {otherFiles.length > 0 ? `ほかに ${otherFiles.map((f) => f.rel_path).join(', ')} も更新します。` : ''}
-            適用前の内容はスナップショットに残り、設定から戻せます。
+            {otherFiles.length > 0 ? t('diff.otherFiles', { files: otherFiles.map((f) => f.rel_path).join(', ') }) : ''}
+            {t('diff.snapshotNote')}
           </div>
-          <Button variant="ghost" onClick={() => setState({ diff: null })}>破棄 <Kbd>Esc</Kbd></Button>
-          <Button variant="primary" icon={<Check size={14} />} onClick={accept} disabled={busy}>適用 <Kbd>⌘↵</Kbd></Button>
+          <Button variant="ghost" onClick={() => setState({ diff: null })}>{t('common.discard')} <Kbd>Esc</Kbd></Button>
+          <Button variant="primary" icon={<Check size={14} />} onClick={accept} disabled={busy}>{t('common.apply')} <Kbd>⌘↵</Kbd></Button>
         </div>
       </div>
     </div>

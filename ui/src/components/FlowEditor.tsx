@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { currentText, deleteFlow, renameFlow, runFlow, saveFlow, startJob } from '../lib/actions';
+import { useI18n } from '../lib/i18n';
 import { getState, openTab, setState, toast, useStore } from '../lib/store';
 import type { FlowEntry, RunReport, StepResult } from '../lib/types';
 import { STATUS_COLOR, fmtAgo, fmtMs, railColor } from '../lib/steps';
@@ -14,6 +15,7 @@ import { StepRail, type RailStep } from './StepRail';
 import { YamlEditor, type LineDiag, type LineMarker, type YamlEditorHandle } from './YamlEditor';
 
 export function FlowEditor({ flowId }: { flowId: string }) {
+  const { lang, t } = useI18n();
   const repo = useStore((s) => s.repo)!;
   const entry = useStore((s) => s.ws?.flows.find((f) => f.id === flowId));
   const draft = useStore((s) => s.drafts[flowId]);
@@ -38,13 +40,13 @@ export function FlowEditor({ flowId }: { flowId: string }) {
     api.secrets(repo).then((xs) => setMissingEnv(xs.filter((x) => x.used_by.includes(flowId) && !x.stored && !x.in_env).map((x) => x.name))).catch(() => {});
   }, [repo, flowId, entry?.text, live?.status]);
 
-  // 入力中のライブ診断（保存しなくても lint とキャッシュ状況を出す）
+  // 入力中のライブ診断（保存しなくても lint とキャッシュ状況を出す。言語切替でも再取得）
   useEffect(() => {
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       api.lint(repo, flowId, text).then(setAnalysis).catch(() => {});
     }, 220);
-    return () => clearTimeout(t);
-  }, [repo, flowId, text, entry?.cached_entries]);
+    return () => clearTimeout(timer);
+  }, [repo, flowId, text, entry?.cached_entries, lang]);
 
   // 直近の実行レポート
   const loadReport = () =>
@@ -77,7 +79,6 @@ export function FlowEditor({ flowId }: { flowId: string }) {
     if (live && (running || Object.keys(live.steps).length > 0) && live.runId !== report?.id) return live.steps;
     if (report && report.flow_text.trim() === text.trim()) return Object.fromEntries(report.steps.map((s) => [s.index, s]));
     if (report) {
-      // フローが変わった後は、同じ内容のステップにだけ結果を重ねる
       const out: Record<number, StepResult> = {};
       flow?.steps.forEach((st, i) => {
         const r = report.steps[i];
@@ -118,7 +119,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
   });
 
   const onChange = (v: string) => setState((s) => ({ drafts: { ...s.drafts, [flowId]: v } }));
-  const doSave = () => saveFlow(flowId).then(() => toast('保存しました', 'success'));
+  const doSave = () => saveFlow(flowId).then(() => toast(t('common.saved'), 'success'));
   const doRun = (opts: Parameters<typeof runFlow>[1] = {}) => runFlow(flowId, opts);
   const selection = () => {
     const v = editorHandle.current.view;
@@ -131,7 +132,8 @@ export function FlowEditor({ flowId }: { flowId: string }) {
     try {
       if (dirty) await saveFlow(flowId);
       const r = await api.exportFlow(repo, flowId, true);
-      toast(`${r.rel_path} に書き出しました（決定論化 ${r.coverage}%${r.warnings.length ? `、未固定 ${r.warnings.length} 件` : ''}）`, r.warnings.length ? 'info' : 'success');
+      const warnings = r.warnings.length ? t('editor.exportedWarnings', { n: r.warnings.length }) : '';
+      toast(t('editor.exported', { path: r.rel_path, coverage: r.coverage, warnings }), r.warnings.length ? 'info' : 'success');
     } catch (e) {
       toast(String((e as Error).message), 'error');
     }
@@ -139,7 +141,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
   const onHarden = async (index: number, steps: any[]) => {
     try {
       const r = await api.harden(repo, flowId, text, index, steps);
-      setState({ diff: { title: `ステップ ${index + 1} を expect に固定`, summary: '自然言語の assert を決定論的な expect に置き換えます。CI でモデル無しに検証できるようになります。', flowId, before: text, after: r.yaml } });
+      setState({ diff: { title: t('editor.hardenTitle', { n: index + 1 }), summary: t('editor.hardenSummary'), flowId, before: text, after: r.yaml } });
     } catch (e) {
       toast(String((e as Error).message), 'error');
     }
@@ -147,14 +149,14 @@ export function FlowEditor({ flowId }: { flowId: string }) {
   const onInline = async (index: number) => {
     try {
       const r = await api.inlineAct(repo, flowId, text, index);
-      setState({ diff: { title: `ステップ ${index + 1} の記録を展開`, summary: 'AI が記録した操作を決定論的ステップとしてフローに書き込みます。以後このステップは AI に依存しません。', flowId, before: text, after: r.yaml } });
+      setState({ diff: { title: t('editor.inlineTitle', { n: index + 1 }), summary: t('editor.inlineSummary'), flowId, before: text, after: r.yaml } });
     } catch (e) {
       toast(String((e as Error).message), 'error');
     }
   };
 
   if (!entry && !draft) {
-    return <div className="p-6 text-mute">フロー {flowId} が見つかりません（削除された可能性があります）</div>;
+    return <div className="p-6 text-mute">{t('editor.flowNotFound', { id: flowId })}</div>;
   }
 
   const counts = { error: diags.filter((d) => d.severity === 'error').length, warning: diags.filter((d) => d.severity === 'warning').length, info: diags.filter((d) => d.severity === 'info').length };
@@ -167,37 +169,39 @@ export function FlowEditor({ flowId }: { flowId: string }) {
       <div className="flex h-11 shrink-0 items-center gap-3 overflow-hidden border-b border-line px-3 whitespace-nowrap">
         <div className="flex min-w-0 flex-1 items-center gap-2" title={entry?.rel_path}>
           <span className="truncate text-[13.5px] font-semibold">{flow?.title ?? flowId}</span>
-          {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-fg-2" title="未保存の変更" />}
+          {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-fg-2" title={t('common.unsavedChanges')} />}
           {lastStatus && (
             <span className="flex shrink-0 items-center gap-1 text-[11.5px]" style={{ color: STATUS_COLOR[lastStatus] }}>
               {lastStatus === 'running' ? <Spinner size={10} /> : lastStatus === 'passed' ? <CheckCircle2 size={11} /> : <CircleAlert size={11} />}
-              {lastStatus === 'running' ? `実行中 ${passedCount}/${flow?.steps.length ?? 0}` : `${lastStatus === 'passed' ? '成功' : '失敗'}${report ? ` ${fmtAgo(report.started_at)}` : ''}`}
-              {stale && <span className="hidden text-mute xl:inline">（変更後は未実行）</span>}
+              {lastStatus === 'running'
+                ? t('editor.runningProgress', { done: passedCount, total: flow?.steps.length ?? 0 })
+                : `${lastStatus === 'passed' ? t('status.passed') : t('status.failed')}${report ? ` ${fmtAgo(report.started_at)}` : ''}`}
+              {stale && <span className="hidden text-mute xl:inline"> {t('editor.staleNote')}</span>}
             </span>
           )}
         </div>
         {health && (
-          <div className="hidden w-36 shrink-0 2xl:block" title={`決定論性 ${health.determinism}%: CI でモデル無しに再生できるステップの割合`}>
+          <div className="hidden w-36 shrink-0 2xl:block" title={t('editor.determinismHint', { pct: health.determinism })}>
             <div className="mb-1 flex justify-between text-[11px] text-mute">
-              <span>決定論性</span>
+              <span>{t('editor.determinism')}</span>
               <span className="font-mono text-fg-2">{health.determinism}%</span>
             </div>
             <DeterminismBar det={health.deterministic_steps} cached={health.act_cached} ai={health.act_steps - health.act_cached} judge={health.assert_steps} />
           </div>
         )}
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" icon={<Sparkles size={14} className="text-ember" />} onClick={() => setState({ inlineEdit: true })} title="AI で編集（⌘K）">
-            AI 編集<span className="hidden xl:inline"> <Kbd>⌘K</Kbd></span>
+          <Button variant="ghost" icon={<Sparkles size={14} className="text-ember" />} onClick={() => setState({ inlineEdit: true })} title={t('editor.aiEditTitle')}>
+            {t('editor.aiEdit')}<span className="hidden xl:inline"> <Kbd>⌘K</Kbd></span>
           </Button>
-          <Button variant="ghost" icon={<ShieldCheck size={14} />} onClick={doReview} disabled={busyAi} title="別の AI が批判的にレビューします">レビュー</Button>
-          <Button variant="ghost" icon={<Save size={14} />} onClick={doSave} disabled={!dirty} title="保存（⌘S）">保存</Button>
+          <Button variant="ghost" icon={<ShieldCheck size={14} />} onClick={doReview} disabled={busyAi} title={t('editor.reviewTitle')}>{t('editor.review')}</Button>
+          <Button variant="ghost" icon={<Save size={14} />} onClick={doSave} disabled={!dirty} title={t('editor.saveTitle')}>{t('common.save')}</Button>
           {running ? (
-            <Button variant="danger" icon={<Square size={13} />} onClick={() => live?.jobId && api.cancelJob(live.jobId)}>停止</Button>
+            <Button variant="danger" icon={<Square size={13} />} onClick={() => live?.jobId && api.cancelJob(live.jobId)}>{t('common.stop')}</Button>
           ) : (
             <div className="flex">
-              <Button variant="primary" icon={<Play size={13} />} onClick={() => doRun()} disabled={!flow} title="実行（⌘↵）" className="rounded-r-none">実行</Button>
+              <Button variant="primary" icon={<Play size={13} />} onClick={() => doRun()} disabled={!flow} title={t('editor.runTitle')} className="rounded-r-none">{t('common.run')}</Button>
               <div className="relative">
-                <button type="button" onClick={() => setMenu(!menu)} aria-label="実行メニュー" className="flex h-7 items-center rounded-r-md border-l border-ink-0/30 bg-steel px-1 text-ink-0 hover:brightness-110">
+                <button type="button" onClick={() => setMenu(!menu)} aria-label={t('editor.runMenuAria')} className="flex h-7 items-center rounded-r-md border-l border-ink-0/30 bg-steel px-1 text-ink-0 hover:brightness-110">
                   <ChevronDown size={13} />
                 </button>
                 {menu && <RunMenu onClose={() => setMenu(false)} flowId={flowId} onExport={doExport} doRun={doRun} />}
@@ -210,8 +214,8 @@ export function FlowEditor({ flowId }: { flowId: string }) {
       {missingEnv.length > 0 && (
         <div className="flex shrink-0 items-center gap-2 border-b border-ember/30 bg-ember/10 px-3 py-1.5 text-[12px] text-[#ffd59a]">
           <AlertTriangle size={13} className="shrink-0" />
-          <span className="min-w-0 flex-1">環境変数 <span className="font-mono">{missingEnv.join(', ')}</span> が未設定なので、このままでは実行できません。</span>
-          <Button size="sm" variant="subtle" onClick={() => openTab('settings', repo, '設定')}>シークレットを設定</Button>
+          <span className="min-w-0 flex-1">{t('editor.missingEnvBanner', { names: missingEnv.join(', ') })}</span>
+          <Button size="sm" variant="subtle" onClick={() => openTab('settings', repo, t('tab.settings'))}>{t('editor.configureSecrets')}</Button>
         </div>
       )}
       {inlineOpen && <InlineEditBar flowId={flowId} getSelection={selection} />}
@@ -226,7 +230,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
           {diags.length > 0 && (
             <div className="shrink-0 border-t border-line bg-ink-1">
               <button type="button" onClick={() => setShowProblems(!showProblems)} className="flex h-7 w-full items-center gap-3 px-3 text-[11.5px] text-fg-2 hover:bg-ink-2">
-                <span>問題</span>
+                <span>{t('editor.problems')}</span>
                 {counts.error > 0 && <span className="flex items-center gap-1 text-fail"><CircleAlert size={12} />{counts.error}</span>}
                 {counts.warning > 0 && <span className="flex items-center gap-1 text-ember"><AlertTriangle size={12} />{counts.warning}</span>}
                 {counts.info > 0 && <span className="flex items-center gap-1 text-steel"><Info size={12} />{counts.info}</span>}
@@ -268,7 +272,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
         {/* ステップレール */}
         <aside className="flex min-h-0 shrink-0 flex-col bg-ink-1" style={{ width: railWidth }}>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
-            <div className="text-[12px] font-semibold text-fg-2">ステップ</div>
+            <div className="text-[12px] font-semibold text-fg-2">{t('editor.steps')}</div>
             <RailLegend />
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
@@ -279,7 +283,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
                 onHarden={onHarden} onInline={onInline}
                 onPreview={(src, caption) => setPreview({ src, caption })} />
             ) : (
-              <div className="p-4 text-[12px] text-fail">YAML を読めません。エディタの赤い下線を確認してください。</div>
+              <div className="p-4 text-[12px] text-fail">{t('editor.yamlErrorHint')}</div>
             )}
           </div>
           {report && !running && <RunSummaryStrip report={report} jobLog={runJob?.logs.at(-1)?.message} />}
@@ -287,12 +291,12 @@ export function FlowEditor({ flowId }: { flowId: string }) {
       </div>
 
       {preview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-0/85 p-8" onClick={() => setPreview(null)} role="dialog" aria-label="スクリーンショット">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-0/85 p-8" onClick={() => setPreview(null)} role="dialog" aria-label={t('editor.screenshotAria')}>
           <figure className="max-h-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
             <img src={preview.src} alt={preview.caption} className="max-h-[80vh] rounded-lg border border-line-strong" />
             <figcaption className="mt-2 flex items-center justify-between text-[12px] text-fg-2">
               {preview.caption}
-              <IconButton icon={<X size={14} />} title="閉じる" onClick={() => setPreview(null)} />
+              <IconButton icon={<X size={14} />} title={t('common.close')} onClick={() => setPreview(null)} />
             </figcaption>
           </figure>
         </div>
@@ -302,42 +306,47 @@ export function FlowEditor({ flowId }: { flowId: string }) {
 }
 
 function RailLegend() {
-  const item = (c: string, t: string) => (
-    <span className="flex items-center gap-1"><span className="h-2 w-[3px] rounded-full" style={{ background: c }} />{t}</span>
+  const { t } = useI18n();
+  const item = (c: string, label: string) => (
+    <span className="flex items-center gap-1"><span className="h-2 w-[3px] rounded-full" style={{ background: c }} />{label}</span>
   );
   return (
     <div className="flex items-center gap-2 text-[10.5px] text-mute">
-      {item('#3d6a9a', '操作')}
-      {item('var(--color-steel)', '検証')}
-      {item('var(--color-ember)', 'AI')}
-      {item('var(--color-tide)', '記録済み')}
-      {item('var(--color-orchid)', 'AI 判定')}
+      {item('#3d6a9a', t('editor.legend.action'))}
+      {item('var(--color-steel)', t('editor.legend.verify'))}
+      {item('var(--color-ember)', t('editor.legend.ai'))}
+      {item('var(--color-tide)', t('editor.legend.cached'))}
+      {item('var(--color-orchid)', t('editor.legend.aiJudge'))}
     </div>
   );
 }
 
 function RunSummaryStrip({ report, jobLog }: { report: RunReport; jobLog?: string }) {
+  const { t } = useI18n();
   const c = report.cache;
   const cost = report.ai_calls.reduce((a, x) => a + (x.cost_usd ?? 0), 0);
   void jobLog;
   return (
-    <button type="button" onClick={() => openTab('run', report.id, `実行 ${report.flow_id}`)}
-      className="shrink-0 border-t border-line px-3 py-2 text-left text-[11.5px] text-mute hover:bg-ink-2" title="実行レポートを開く">
+    <button type="button" onClick={() => openTab('run', report.id, t('tab.run', { id: report.flow_id }))}
+      className="shrink-0 border-t border-line px-3 py-2 text-left text-[11.5px] text-mute hover:bg-ink-2" title={t('editor.strip.openReport')}>
       <div className="flex items-center gap-2">
-        <span style={{ color: STATUS_COLOR[report.status] }} className="font-semibold">{report.status === 'passed' ? '成功' : report.status === 'failed' ? '失敗' : report.status}</span>
+        <span style={{ color: STATUS_COLOR[report.status] }} className="font-semibold">
+          {report.status === 'passed' ? t('status.passed') : report.status === 'failed' ? t('status.failed') : report.status}
+        </span>
         <span>{fmtMs(report.duration_ms)}</span>
-        <span>AI {report.ai_calls.length} 回{cost > 0 ? `（$${cost.toFixed(3)}）` : ''}</span>
+        <span>{t('editor.strip.aiCalls', { n: report.ai_calls.length, cost: cost > 0 ? ` ($${cost.toFixed(3)})` : '' })}</span>
         {report.strict_cache && <span className="text-steel">strict</span>}
       </div>
       {report.error && <div className="mt-0.5 line-clamp-2 text-[#ffb3b3]">{report.error}</div>}
       <div className="mt-0.5">
-        再生 <b className="text-tide">{c.replayed}</b>　引き継ぎ <b className="text-[#ff9a5a]">{c.handed_off}</b>　未記録 <b className="text-ember">{c.missed}</b>　保存 <b className="text-fg-2">{c.saved}</b>
+        {t('editor.strip.cache', { replayed: c.replayed, handedOff: c.handed_off, missed: c.missed, saved: c.saved })}
       </div>
     </button>
   );
 }
 
 function RunMenu({ onClose, flowId, onExport, doRun }: { onClose: () => void; flowId: string; onExport: () => void; doRun: (o?: any) => void }) {
+  const { t } = useI18n();
   const repo = getState().repo!;
   const item = (icon: React.ReactNode, label: string, hint: string, fn: () => void, danger = false) => (
     <button type="button" onClick={() => { onClose(); fn(); }} className={`flex w-full items-start gap-2 rounded px-2 py-1.5 text-left hover:bg-ink-3 ${danger ? 'text-fail' : ''}`}>
@@ -352,23 +361,24 @@ function RunMenu({ onClose, flowId, onExport, doRun }: { onClose: () => void; fl
     <>
       <div className="fixed inset-0 z-30" onClick={onClose} />
       <div className="absolute top-8 right-0 z-40 w-72 rounded-lg border border-line-strong bg-ink-2 p-1 shadow-2xl shadow-black/40">
-        {item(<ShieldCheck size={13} className="text-steel" />, 'strict で実行', 'モデルを呼ばずに記録だけで再生（CI と同じ）', () => doRun({ strict: true }))}
-        {item(<Monitor size={13} />, 'ブラウザを表示して実行', 'headed モードで動きを目で追う', () => doRun({ headed: true }))}
-        {item(<FileCode2 size={13} />, 'Playwright に書き出す', '.cc-e2e/export/ に spec.ts を生成', onExport)}
-        {item(<Search size={13} />, 'キャッシュを見る', '記録済みの操作を一覧', () => api.cache(repo, flowId).then((c) => {
+        {item(<ShieldCheck size={13} className="text-steel" />, t('editor.menu.strict'), t('editor.menu.strictHint'), () => doRun({ strict: true }))}
+        {item(<Monitor size={13} />, t('editor.menu.headed'), t('editor.menu.headedHint'), () => doRun({ headed: true }))}
+        {item(<FileCode2 size={13} />, t('editor.menu.export'), t('editor.menu.exportHint'), onExport)}
+        {item(<Search size={13} />, t('editor.menu.viewCache'), t('editor.menu.viewCacheHint'), () => api.cache(repo, flowId).then((c) => {
           const n = Object.keys(c.entries).length;
-          toast(n ? Object.values(c.entries).map((e) => `・${e.instruction}（${e.steps.length} 操作・再生 ${e.hits} 回）`).join('\n') : '記録はありません');
+          toast(n ? Object.values(c.entries).map((e) => t('editor.menu.cacheLine', { instruction: e.instruction, steps: e.steps.length, hits: e.hits })).join('\n') : t('editor.menu.noCache'));
         }))}
-        {item(<Eraser size={13} />, 'キャッシュを消去', '次回はすべての act を AI が解決し直す', () => api.clearCache(repo, flowId).then(() => toast('キャッシュを消去しました')))}
+        {item(<Eraser size={13} />, t('editor.menu.clearCache'), t('editor.menu.clearCacheHint'), () => api.clearCache(repo, flowId).then(() => toast(t('editor.menu.cacheCleared'))))}
         <div className="my-1 border-t border-line" />
-        {item(<Pencil size={13} />, '名前を変更', 'フロー ID（ファイル名）を変える', () => renameFlow(flowId))}
-        {item(<Trash2 size={13} />, 'フローを削除', '直後の「元に戻す」かスナップショットから戻せます', () => deleteFlow(flowId), true)}
+        {item(<Pencil size={13} />, t('common.rename'), t('editor.menu.renameHint'), () => renameFlow(flowId))}
+        {item(<Trash2 size={13} />, t('editor.menu.deleteFlow'), t('editor.menu.deleteHint'), () => deleteFlow(flowId), true)}
       </div>
     </>
   );
 }
 
 function InlineEditBar({ flowId, getSelection }: { flowId: string; getSelection: () => string }) {
+  const { t } = useI18n();
   const repo = useStore((s) => s.repo)!;
   const [value, setValue] = useState('');
   const [sel] = useState(getSelection);
@@ -380,7 +390,7 @@ function InlineEditBar({ flowId, getSelection }: { flowId: string; getSelection:
     close();
     await startJob(api.edit({ repo, id: flowId, text: currentText(flowId), instruction: value, selection: sel || undefined }));
   };
-  const examples = ['ログインに失敗するケースも確かめる', 'act を決定論的なステップに書き換える', '最後に注文番号の形式を確かめる'];
+  const examples = [t('editor.inline.ex1'), t('editor.inline.ex2'), t('editor.inline.ex3')];
   return (
     <div className="shrink-0 border-b border-line bg-ink-1 px-3 py-2">
       <div className="flex items-center gap-2 rounded-lg border border-ember/50 bg-ink-0 px-2.5 py-1.5 shadow-[0_0_0_3px_rgba(255,181,71,0.08)]">
@@ -390,11 +400,11 @@ function InlineEditBar({ flowId, getSelection }: { flowId: string; getSelection:
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit();
             if (e.key === 'Escape') close();
           }}
-          placeholder={sel ? '選択した部分をどう変えますか？' : 'このフローをどう変えますか？（例: カートが空のときの表示も確かめる）'}
+          placeholder={sel ? t('editor.inline.placeholderSelection') : t('editor.inline.placeholderFlow')}
           className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-mute" />
-        {sel && <span className="shrink-0 rounded bg-ink-3 px-1.5 text-[11px] text-fg-2">選択 {sel.split('\n').length} 行</span>}
+        {sel && <span className="shrink-0 rounded bg-ink-3 px-1.5 text-[11px] text-fg-2">{t('editor.inline.selectionLines', { n: sel.split('\n').length })}</span>}
         <Kbd>Enter</Kbd>
-        <IconButton icon={<X size={13} />} title="閉じる（Esc）" onClick={close} />
+        <IconButton icon={<X size={13} />} title={t('editor.inline.close')} onClick={close} />
       </div>
       <div className="mt-1.5 flex flex-wrap gap-1.5 pl-1">
         {examples.map((x) => (
@@ -404,4 +414,3 @@ function InlineEditBar({ flowId, getSelection }: { flowId: string; getSelection:
     </div>
   );
 }
-

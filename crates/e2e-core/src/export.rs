@@ -6,6 +6,7 @@
 
 use crate::cache::{FlowCache, step_cache_key};
 use crate::flow::{Expectation, Flow, Locator, Step, StepKind};
+use crate::i18n::{is_ja, tr};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +168,7 @@ fn step_js(step: &Step, flow: &Flow) -> Vec<String> {
     }
 }
 
-const SMART_HELPER: &str = r#"/** cc-e2e のスマート解決（ランタイムと同じ優先順）: role(button/link/…) → label → placeholder → text */
+const SMART_HELPER_JA: &str = r#"/** cc-e2e のスマート解決（ランタイムと同じ優先順）: role(button/link/…) → label → placeholder → text */
 async function smart(root: Page | Locator, name: string, timeout = T): Promise<Locator> {
   const roles = ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'option', 'textbox', 'combobox', 'searchbox', 'switch', 'heading'] as const;
   const cands: Locator[] = [
@@ -190,10 +191,34 @@ async function smart(root: Page | Locator, name: string, timeout = T): Promise<L
   }
 }"#;
 
+const SMART_HELPER_EN: &str = r#"/** cc-e2e smart locator resolution (same priority as runtime): role(button/link/…) -> label -> placeholder -> text */
+async function smart(root: Page | Locator, name: string, timeout = T): Promise<Locator> {
+  const roles = ['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'option', 'textbox', 'combobox', 'searchbox', 'switch', 'heading'] as const;
+  const cands: Locator[] = [
+    ...roles.map((r) => root.getByRole(r, { name, exact: true })),
+    root.getByLabel(name, { exact: true }),
+    root.getByPlaceholder(name, { exact: true }),
+    root.getByText(name, { exact: true }),
+    root.getByRole('button', { name }),
+    root.getByRole('link', { name }),
+    root.getByText(name),
+  ];
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    for (const c of cands) {
+      const v = c.filter({ visible: true });
+      if ((await v.count()) > 0) return v.first();
+    }
+    if (Date.now() > deadline) throw new Error(`Element not found: "${name}"`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}"#;
+
 pub fn export_playwright(flow: &Flow, cache: &FlowCache) -> ExportResult {
     let mut warnings = Vec::new();
     let mut body: Vec<String> = Vec::new();
     let mut resolved = 0usize;
+    let ja = is_ja();
 
     if let Some(start) = &flow.start {
         body.push(format!("await page.goto({});", js_template(start, flow)));
@@ -212,15 +237,26 @@ pub fn export_playwright(flow: &Flow, cache: &FlowCache) -> ExportResult {
                         }
                     }
                     None => {
-                        warnings.push(format!("ステップ {n}: act「{instruction}」は未記録のため TODO として出力しました（一度実行して記録してください）"));
-                        body.push(format!("// TODO [{n}] act（未記録）: {}", instruction.replace('\n', " ")));
-                        body.push(format!("test.fixme(true, {});", js_str(&format!("未記録の act: {instruction}"))));
+                        if ja {
+                            warnings.push(format!("ステップ {n}: act「{instruction}」は未記録のため TODO として出力しました（一度実行して記録してください）"));
+                            body.push(format!("// TODO [{n}] act（未記録）: {}", instruction.replace('\n', " ")));
+                            body.push(format!("test.fixme(true, {});", js_str(&format!("未記録の act: {instruction}"))));
+                        } else {
+                            warnings.push(format!("Step {n}: act \"{instruction}\" is unrecorded and exported as TODO (run once to record)"));
+                            body.push(format!("// TODO [{n}] act (unrecorded): {}", instruction.replace('\n', " ")));
+                            body.push(format!("test.fixme(true, {});", js_str(&format!("Unrecorded act: {instruction}"))));
+                        }
                     }
                 }
             }
             StepKind::Assert { claim } => {
-                warnings.push(format!("ステップ {n}: 自然言語の assert「{claim}」は AI 判定のため出力していません（Harden で expect に固定できます）"));
-                body.push(format!("// TODO [{n}] assert（AI 判定・未固定化）: {}", claim.replace('\n', " ")));
+                if ja {
+                    warnings.push(format!("ステップ {n}: 自然言語の assert「{claim}」は AI 判定のため出力していません（Harden で expect に固定できます）"));
+                    body.push(format!("// TODO [{n}] assert（AI 判定・未固定化）: {}", claim.replace('\n', " ")));
+                } else {
+                    warnings.push(format!("Step {n}: natural-language assert \"{claim}\" requires AI judgment and was omitted (use Harden to convert to expect)"));
+                    body.push(format!("// TODO [{n}] assert (AI-judged, not hardened): {}", claim.replace('\n', " ")));
+                }
             }
             _ => {
                 resolved += 1;
@@ -250,13 +286,18 @@ pub fn export_playwright(flow: &Flow, cache: &FlowCache) -> ExportResult {
     } else {
         format!(", {{ tag: [{}] }}", flow.tags.iter().map(|t| js_str(&format!("@{t}"))).collect::<Vec<_>>().join(", "))
     };
+    let header_note = tr(
+        "手で編集せず、フローを直して再エクスポートしてください。",
+        "Do not edit by hand; update the flow and re-export.",
+    );
+    let helper_src = if ja { SMART_HELPER_JA } else { SMART_HELPER_EN };
     let code = format!(
-        "// Generated by CC E2E Studio from .cc-e2e/flows/{id}.yaml — 手で編集せず、フローを直して再エクスポートしてください。\nimport {{ test, expect{extra} }} from '@playwright/test';\n\nconst T = {timeout};\n{vars}{helper}{viewport}test({title}{tags}, async ({{ page }}) => {{\n{body}\n}});\n",
+        "// Generated by CC E2E Studio from .cc-e2e/flows/{id}.yaml — {header_note}\nimport {{ test, expect{extra} }} from '@playwright/test';\n\nconst T = {timeout};\n{vars}{helper}{viewport}test({title}{tags}, async ({{ page }}) => {{\n{body}\n}});\n",
         id = flow.id,
         extra = if uses_smart { ", type Page, type Locator" } else { "" },
         timeout = 10_000,
         vars = vars,
-        helper = if uses_smart { format!("{SMART_HELPER}\n\n") } else { String::new() },
+        helper = if uses_smart { format!("{helper_src}\n\n") } else { String::new() },
         viewport = viewport,
         title = js_str(&flow.title),
         tags = tags,

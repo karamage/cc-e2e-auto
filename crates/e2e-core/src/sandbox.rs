@@ -5,6 +5,7 @@
 //! - すべての変更は `TransactionPlan`（ユニファイド Diff）として提示してから適用する。
 //! - 適用時は変更前の内容をスナップショットとして保存し、1 クリックで戻せる。
 
+use crate::i18n::is_ja;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use similar::TextDiff;
@@ -88,10 +89,21 @@ pub fn is_allowed_path(rel: &str) -> bool {
 
 /// 実パスを解決し、シンボリックリンクでリポジトリ外へ出ないことを確かめる。
 pub fn resolve_safe(repo_root: &Path, rel: &str) -> Result<PathBuf> {
+    let ja = is_ja();
     if !is_allowed_path(rel) {
-        bail!("書き込みが許可されていないパスです: {rel}（`.cc-e2e/` 配下のみ書き込めます）");
+        if ja {
+            bail!("書き込みが許可されていないパスです: {rel}（`.cc-e2e/` 配下のみ書き込めます）");
+        } else {
+            bail!("Write path not allowed: {rel} (only paths under `.cc-e2e/` are writable)");
+        }
     }
-    let root = repo_root.canonicalize().with_context(|| format!("{} を開けません", repo_root.display()))?;
+    let root = repo_root.canonicalize().with_context(|| {
+        if ja {
+            format!("{} を開けません", repo_root.display())
+        } else {
+            format!("Cannot open {}", repo_root.display())
+        }
+    })?;
     let target = root.join(rel);
     // 既存の祖先ディレクトリをたどって実パスを確かめる
     let mut probe = target.clone();
@@ -103,10 +115,18 @@ pub fn resolve_safe(repo_root: &Path, rel: &str) -> Result<PathBuf> {
     }
     let real = probe.canonicalize()?;
     if !real.starts_with(&root) {
-        bail!("リポジトリ外を指すパスです（シンボリックリンク経由の脱出）: {rel}");
+        if ja {
+            bail!("リポジトリ外を指すパスです（シンボリックリンク経由の脱出）: {rel}");
+        } else {
+            bail!("Path escapes repository root via symlink: {rel}");
+        }
     }
     if target.is_symlink() {
-        bail!("シンボリックリンクには書き込めません: {rel}");
+        if ja {
+            bail!("シンボリックリンクには書き込めません: {rel}");
+        } else {
+            bail!("Cannot write to symlink: {rel}");
+        }
     }
     Ok(target)
 }
@@ -174,10 +194,11 @@ pub fn apply_plan(repo_root: &Path, plan: &TransactionPlan, snapshot_dir: Option
         let p = resolve_safe(repo_root, &ch.rel_path)?;
         let current = std::fs::read_to_string(&p).ok();
         if current != ch.before {
-            bail!(
-                "{} が計画の作成後に変更されています。差分を作り直してから適用してください",
-                ch.rel_path
-            );
+            if is_ja() {
+                bail!("{} が計画の作成後に変更されています。差分を作り直してから適用してください", ch.rel_path);
+            } else {
+                bail!("{} changed after this plan was created. Regenerate the diff before applying", ch.rel_path);
+            }
         }
         resolved.push((p, ch));
     }

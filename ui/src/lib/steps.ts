@@ -1,13 +1,14 @@
 // ステップの表示用ヘルパー（Rust 側の describe と同じ表現）。
+import { t } from './i18n';
 import type { Locator, Step, StepSource, StepStatus } from './types';
 
 export function describeLocator(l?: Locator): string {
   if (!l) return '';
   let s = '';
   if (l.role) s = l.name !== undefined ? `${l.role} “${l.name}”` : l.role;
-  else if (l.label !== undefined) s = `ラベル “${l.label}”`;
+  else if (l.label !== undefined) s = t('step.loc.label', { v: l.label });
   else if (l.placeholder !== undefined) s = `placeholder “${l.placeholder}”`;
-  else if (l.text !== undefined) s = `テキスト “${l.text}”`;
+  else if (l.text !== undefined) s = t('step.loc.text', { v: l.text });
   else if (l.testId !== undefined) s = `testId “${l.testId}”`;
   else if (l.alt !== undefined) s = `alt “${l.alt}”`;
   else if (l.title !== undefined) s = `title “${l.title}”`;
@@ -20,20 +21,20 @@ export function describeLocator(l?: Locator): string {
 
 function describeExpect(e: any): string {
   const parts: string[] = [];
-  if (e.url) parts.push(`URL が ${e.url}`);
-  if (e.titleIs) parts.push(`タイトルが “${e.titleIs}”`);
-  const t = describeLocator(e);
-  if (t) {
-    if (e.hasText !== undefined) parts.push(`${t} が “${e.hasText}”`);
-    else if (e.contains !== undefined) parts.push(`${t} に “${e.contains}” を含む`);
-    else if (e.value !== undefined) parts.push(`${t} の値が “${e.value}”`);
-    else if (e.count !== undefined) parts.push(`${t} が ${e.count} 件`);
-    else if (e.hidden || e.visible === false) parts.push(`${t} が非表示`);
-    else if (e.enabled !== undefined) parts.push(`${t} が${e.enabled ? '有効' : '無効'}`);
-    else if (e.checked !== undefined) parts.push(`${t} が${e.checked ? 'オン' : 'オフ'}`);
-    else parts.push(`${t} が表示`);
+  if (e.url) parts.push(t('step.expect.url', { url: e.url }));
+  if (e.titleIs) parts.push(t('step.expect.title', { title: e.titleIs }));
+  const target = describeLocator(e);
+  if (target) {
+    if (e.hasText !== undefined) parts.push(t('step.expect.hasText', { target, text: e.hasText }));
+    else if (e.contains !== undefined) parts.push(t('step.expect.contains', { target, text: e.contains }));
+    else if (e.value !== undefined) parts.push(t('step.expect.value', { target, value: e.value }));
+    else if (e.count !== undefined) parts.push(t('step.expect.count', { target, count: e.count }));
+    else if (e.hidden || e.visible === false) parts.push(t('step.expect.hidden', { target }));
+    else if (e.enabled !== undefined) parts.push(t(e.enabled ? 'step.expect.enabled' : 'step.expect.disabled', { target }));
+    else if (e.checked !== undefined) parts.push(t(e.checked ? 'step.expect.checked' : 'step.expect.unchecked', { target }));
+    else parts.push(t('step.expect.visible', { target }));
   }
-  return parts.join('、');
+  return parts.join(t('step.expect.sep'));
 }
 
 export function describeStep(s: Step): string {
@@ -42,10 +43,10 @@ export function describeStep(s: Step): string {
     case 'open': return a.url;
     case 'act': return a.instruction;
     case 'assert': return a.claim;
-    case 'fill': return `${describeLocator(a.target)} に “${a.value}”`;
-    case 'select': return `${describeLocator(a.target)} で “${a.option}”`;
-    case 'press': return a.target ? `${describeLocator(a.target)} で ${a.key}` : a.key;
-    case 'scroll': return a.target ? describeLocator(a.target) : 'ページ';
+    case 'fill': return t('step.desc.fill', { target: describeLocator(a.target), value: a.value });
+    case 'select': return t('step.desc.select', { target: describeLocator(a.target), option: a.option });
+    case 'press': return a.target ? t('step.desc.pressOn', { target: describeLocator(a.target), key: a.key }) : a.key;
+    case 'scroll': return a.target ? describeLocator(a.target) : t('step.desc.scrollPage');
     case 'expect': return describeExpect(a.expect);
     case 'wait': return a.expect ? describeExpect(a.expect) : `${a.ms}ms`;
     case 'screenshot': return a.name;
@@ -53,10 +54,29 @@ export function describeStep(s: Step): string {
   }
 }
 
-export const KEYWORD_LABEL: Record<string, string> = {
-  open: '開く', act: '操作', assert: '確認', click: 'クリック', dbl_click: 'ダブルクリック', fill: '入力', press: 'キー',
-  select: '選択', check: 'オン', uncheck: 'オフ', hover: 'ホバー', scroll: 'スクロール', expect: '検証', wait: '待機', screenshot: '撮影',
-};
+const KEYWORD_KEYS = {
+  open: 'step.kw.open',
+  act: 'step.kw.act',
+  assert: 'step.kw.assert',
+  click: 'step.kw.click',
+  dbl_click: 'step.kw.dbl_click',
+  dblclick: 'step.kw.dbl_click',
+  fill: 'step.kw.fill',
+  press: 'step.kw.press',
+  select: 'step.kw.select',
+  check: 'step.kw.check',
+  uncheck: 'step.kw.uncheck',
+  hover: 'step.kw.hover',
+  scroll: 'step.kw.scroll',
+  expect: 'step.kw.expect',
+  wait: 'step.kw.wait',
+  screenshot: 'step.kw.screenshot',
+} as const;
+
+export function keywordLabel(kind: string): string {
+  const k = KEYWORD_KEYS[kind as keyof typeof KEYWORD_KEYS];
+  return k ? t(k) : kind;
+}
 
 export type StepClass = 'ai-act' | 'ai-assert' | 'verify' | 'action';
 export function stepClass(kind: string): StepClass {
@@ -75,9 +95,18 @@ export function railColor(kind: string, cached: boolean): string {
   return '#3d6a9a';
 }
 
-export const SOURCE_LABEL: Record<StepSource, string> = {
-  deterministic: '決定論', replayed: 'キャッシュ再生', ai: 'AI 解決', handed_off: 'AI に引き継ぎ', ai_judge: 'AI 判定',
+const SOURCE_KEYS: Record<StepSource, `source.${StepSource}`> = {
+  deterministic: 'source.deterministic',
+  replayed: 'source.replayed',
+  ai: 'source.ai',
+  handed_off: 'source.handed_off',
+  ai_judge: 'source.ai_judge',
 };
+
+export function sourceLabel(src: StepSource): string {
+  return t(SOURCE_KEYS[src]);
+}
+
 export const SOURCE_COLOR: Record<StepSource, string> = {
   deterministic: 'var(--color-steel)', replayed: 'var(--color-tide)', ai: 'var(--color-ember)', handed_off: '#ff9a5a', ai_judge: 'var(--color-orchid)',
 };
@@ -93,8 +122,8 @@ export function fmtMs(ms: number) {
 }
 export function fmtAgo(iso: string) {
   const d = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (d < 60) return 'たった今';
-  if (d < 3600) return `${Math.floor(d / 60)} 分前`;
-  if (d < 86400) return `${Math.floor(d / 3600)} 時間前`;
-  return `${Math.floor(d / 86400)} 日前`;
+  if (d < 60) return t('time.justNow');
+  if (d < 3600) return t('time.minutesAgo', { n: Math.floor(d / 60) });
+  if (d < 86400) return t('time.hoursAgo', { n: Math.floor(d / 3600) });
+  return t('time.daysAgo', { n: Math.floor(d / 86400) });
 }

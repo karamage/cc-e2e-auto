@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, CircleDashed, FilePlus2, FileWarning, PlayCircle, RefreshCw, ScanSearch, Sparkles, Plus, Pencil, Play, Trash2, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { deleteFlow, renameFlow, runFlow, startJob } from '../lib/actions';
+import { useI18n } from '../lib/i18n';
 import { openTab, setState, toast, useStore } from '../lib/store';
 import type { Journey, RunSummary } from '../lib/types';
 import { STATUS_COLOR, fmtAgo, fmtMs } from '../lib/steps';
@@ -32,6 +33,7 @@ function useRunIndex() {
 }
 
 function Explorer() {
+  const { t } = useI18n();
   const ws = useStore((s) => s.ws);
   const repo = useStore((s) => s.repo)!;
   const activeTab = useStore((s) => s.activeTab);
@@ -47,7 +49,7 @@ function Explorer() {
   const createBlank = async () => {
     const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
     if (!id) return;
-    const text = `title: ${id}\ndescription: ''\ntags: []\n\nsteps:\n  - open: /\n  # 操作を日本語で書くと AI が解決します（例: - act: 商品をカートに入れる）\n  # 検証（expect / assert）を後ろに置くと、操作が記録されて次回から AI 無しで再生されます\n  - expect: { role: heading }\n`;
+    const text = `title: ${id}\ndescription: ''\ntags: []\n\nsteps:\n  - open: /\n${t('sidebar.blankComment1')}\n${t('sidebar.blankComment2')}\n  - expect: { role: heading }\n`;
     try {
       await api.saveFlow(repo, id, text);
       setCreating(false);
@@ -62,21 +64,21 @@ function Explorer() {
     <>
       <SectionTitle right={
         <div className="flex gap-0.5">
-          <IconButton icon={<PlayCircle size={14} />} title="すべて実行" onClick={() => startJob(api.runBatch(repo, []), false).then(() => setState({ bottom: true }))} disabled={!flows.length} />
-          <IconButton icon={<Plus size={14} />} title="空のフローを作る" onClick={() => setCreating(true)} />
+          <IconButton icon={<PlayCircle size={14} />} title={t('sidebar.runAll')} onClick={() => startJob(api.runBatch(repo, []), false).then(() => setState({ bottom: true }))} disabled={!flows.length} />
+          <IconButton icon={<Plus size={14} />} title={t('sidebar.newBlankFlow')} onClick={() => setCreating(true)} />
         </div>
-      }>フロー</SectionTitle>
+      }>{t('sidebar.flows')}</SectionTitle>
       {creating && (
         <form className="px-3 pb-2" onSubmit={(e) => { e.preventDefault(); createBlank(); }}>
           <input autoFocus value={newId} onChange={(e) => setNewId(e.target.value)} onBlur={() => !newId && setCreating(false)}
-            placeholder="flow-id（英小文字とハイフン）" className="w-full rounded border border-line-strong bg-ink-0 px-2 py-1 font-mono text-[12px] outline-none focus:border-steel" />
+            placeholder={t('sidebar.newFlowPlaceholder')} className="w-full rounded border border-line-strong bg-ink-0 px-2 py-1 font-mono text-[12px] outline-none focus:border-steel" />
         </form>
       )}
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {flows.length === 0 && !creating && (
-          <Empty icon={<FilePlus2 size={22} />} title="フローはまだありません"
-            action={<Button variant="ember" icon={<Sparkles size={13} />} onClick={() => setState({ activity: 'coverage' })}>AI でテストを作る</Button>}>
-            AI 解析で見つかったジャーニーから作るか、右の AI パネルに確かめたいことを書いてください。
+          <Empty icon={<FilePlus2 size={22} />} title={t('sidebar.noFlows')}
+            action={<Button variant="ember" icon={<Sparkles size={13} />} onClick={() => setState({ activity: 'coverage' })}>{t('sidebar.createWithAi')}</Button>}>
+            {t('sidebar.noFlowsBody')}
           </Empty>
         )}
         {flows.map((f) => {
@@ -96,15 +98,15 @@ function Explorer() {
               onContextMenu={(e) => { e.preventDefault(); setCtx({ id: f.id, x: e.clientX, y: e.clientY }); }}
               className={`group relative flex w-full cursor-pointer flex-col gap-1 border-l-2 px-3 py-1.5 text-left outline-none hover:bg-ink-2 focus-visible:bg-ink-2 ${activeTab === key ? 'border-steel bg-ink-2' : 'border-transparent'}`}>
               <div className="absolute top-1 right-1.5 hidden items-center gap-0.5 rounded bg-ink-2 group-hover:flex group-focus-within:flex">
-                <RowAction title="実行" onClick={() => runFlow(f.id)}><Play size={12} /></RowAction>
-                <RowAction title="名前を変更（F2）" onClick={() => renameFlow(f.id)}><Pencil size={12} /></RowAction>
-                <RowAction title="削除（Delete）" danger onClick={() => deleteFlow(f.id)}><Trash2 size={12} /></RowAction>
+                <RowAction title={t('common.run')} onClick={() => runFlow(f.id)}><Play size={12} /></RowAction>
+                <RowAction title={t('sidebar.renameShortcut')} onClick={() => renameFlow(f.id)}><Pencil size={12} /></RowAction>
+                <RowAction title={t('sidebar.deleteShortcut')} danger onClick={() => deleteFlow(f.id)}><Trash2 size={12} /></RowAction>
               </div>
               <div className="flex items-center gap-2">
                 {status === 'running' ? <Spinner size={12} className="text-ember" /> : status === 'passed' ? <CheckCircle2 size={12} className="text-pass" /> : status === 'failed' || status === 'error' ? <CircleAlert size={12} className="text-fail" /> : f.parse_error ? <FileWarning size={12} className="text-fail" /> : <CircleDashed size={12} className="text-mute" />}
                 <span className="min-w-0 flex-1 truncate text-[12.5px]">{f.flow?.title ?? f.id}</span>
-                {drafts[f.id] !== undefined && <span className="h-1.5 w-1.5 rounded-full bg-fg-2" title="未保存" />}
-                {h && h.diagnostics.some((d) => d.severity === 'error') && <span className="text-[10px] text-fail">エラー</span>}
+                {drafts[f.id] !== undefined && <span className="h-1.5 w-1.5 rounded-full bg-fg-2" title={t('common.unsaved')} />}
+                {h && h.diagnostics.some((d) => d.severity === 'error') && <span className="text-[10px] text-fail">{t('common.error')}</span>}
               </div>
               {h ? (
                 <div className="flex items-center gap-2 pl-5">
@@ -112,7 +114,7 @@ function Explorer() {
                   <span className="font-mono text-[10.5px] text-mute">{h.determinism}%</span>
                   <span className="truncate font-mono text-[10.5px] text-mute">{f.id}</span>
                 </div>
-              ) : <span className="pl-5 font-mono text-[10.5px] text-fail">YAML エラー</span>}
+              ) : <span className="pl-5 font-mono text-[10.5px] text-fail">{t('sidebar.yamlError')}</span>}
             </div>
           );
         })}
@@ -133,6 +135,7 @@ function RowAction({ title, onClick, danger, children }: { title: string; onClic
 }
 
 function FlowContextMenu({ id, x, y, onClose }: { id: string; x: number; y: number; onClose: () => void }) {
+  const { t } = useI18n();
   const title = useStore((s) => s.ws?.flows.find((f) => f.id === id)?.flow?.title ?? id);
   const item = (icon: React.ReactNode, label: string, hint: string, fn: () => void, danger = false) => (
     <button type="button" onClick={() => { onClose(); fn(); }}
@@ -145,18 +148,19 @@ function FlowContextMenu({ id, x, y, onClose }: { id: string; x: number; y: numb
       <div className="fixed inset-0 z-40" onMouseDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
       <div role="menu" className="fixed z-50 w-56 rounded-lg border border-line-strong bg-ink-2 p-1 shadow-2xl shadow-black/40"
         style={{ left: Math.min(x, window.innerWidth - 232), top: Math.min(y, window.innerHeight - 180) }}>
-        {item(<Play size={13} />, '開く', 'Enter', () => openTab('flow', id, title))}
-        {item(<PlayCircle size={13} className="text-pass" />, '実行', 'ダブルクリック', () => runFlow(id))}
-        {item(<ShieldCheck size={13} className="text-steel" />, 'strict で実行', '', () => runFlow(id, { strict: true }))}
+        {item(<Play size={13} />, t('common.open'), 'Enter', () => openTab('flow', id, title))}
+        {item(<PlayCircle size={13} className="text-pass" />, t('common.run'), t('sidebar.doubleClick'), () => runFlow(id))}
+        {item(<ShieldCheck size={13} className="text-steel" />, t('sidebar.runStrict'), '', () => runFlow(id, { strict: true }))}
         <div className="my-1 border-t border-line" />
-        {item(<Pencil size={13} />, '名前を変更', 'F2', () => renameFlow(id))}
-        {item(<Trash2 size={13} />, '削除', 'Delete', () => deleteFlow(id), true)}
+        {item(<Pencil size={13} />, t('common.rename'), 'F2', () => renameFlow(id))}
+        {item(<Trash2 size={13} />, t('common.delete'), 'Delete', () => deleteFlow(id), true)}
       </div>
     </>
   );
 }
 
 function Coverage() {
+  const { t } = useI18n();
   const ws = useStore((s) => s.ws);
   const repo = useStore((s) => s.repo)!;
   const jobs = useStore((s) => s.jobs);
@@ -169,28 +173,28 @@ function Coverage() {
   if (!p) {
     return (
       <>
-        <SectionTitle>カバレッジ</SectionTitle>
-        <Empty icon={<ScanSearch size={22} />} title={analyzing ? 'AI が解析しています' : 'まだ解析していません'}
-          action={analyzing ? <Spinner className="text-ember" /> : <Button variant="ember" icon={<Sparkles size={13} />} onClick={analyze}>AI で解析</Button>}>
-          claude がソースを読み、主要な画面・守るべきユーザージャーニー・起動方法・認証を洗い出します。
+        <SectionTitle>{t('sidebar.coverage')}</SectionTitle>
+        <Empty icon={<ScanSearch size={22} />} title={analyzing ? t('sidebar.analyzing') : t('sidebar.notAnalyzed')}
+          action={analyzing ? <Spinner className="text-ember" /> : <Button variant="ember" icon={<Sparkles size={13} />} onClick={analyze}>{t('sidebar.analyzeWithAi')}</Button>}>
+          {t('sidebar.notAnalyzedBody')}
         </Empty>
       </>
     );
   }
   const covered = p.journeys.filter((j) => j.covered_by).length;
   const prio: Record<string, string> = { high: 'var(--color-fail)', medium: 'var(--color-ember)', low: 'var(--color-mute)' };
-  const prioLabel: Record<string, string> = { high: '高', medium: '中', low: '低' };
+  const prioLabel: Record<string, string> = { high: t('priority.high'), medium: t('priority.medium'), low: t('priority.low') };
   const order = { high: 0, medium: 1, low: 2 } as Record<string, number>;
   const journeys = [...p.journeys].sort((a, b) => Number(!!a.covered_by) - Number(!!b.covered_by) || (order[a.priority] ?? 3) - (order[b.priority] ?? 3));
   const uncovered = journeys.filter((j) => !j.covered_by);
 
   return (
     <>
-      <SectionTitle right={<IconButton icon={analyzing ? <Spinner size={13} /> : <RefreshCw size={13} />} title="解析し直す" onClick={analyze} disabled={!!analyzing} />}>カバレッジ</SectionTitle>
+      <SectionTitle right={<IconButton icon={analyzing ? <Spinner size={13} /> : <RefreshCw size={13} />} title={t('sidebar.reanalyze')} onClick={analyze} disabled={!!analyzing} />}>{t('sidebar.coverage')}</SectionTitle>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <div className="mb-3">
           <div className="mb-1 flex items-baseline justify-between">
-            <span className="text-[12px] text-fg-2">ジャーニーのカバー率</span>
+            <span className="text-[12px] text-fg-2">{t('sidebar.journeyCoverage')}</span>
             <span className="font-mono text-[12px]"><b className="text-fg">{covered}</b><span className="text-mute"> / {p.journeys.length}</span></span>
           </div>
           <div className="flex h-1.5 gap-[2px]">
@@ -199,7 +203,7 @@ function Coverage() {
           {uncovered.length > 1 && (
             <Button className="mt-2 w-full justify-center" size="sm" variant="subtle" icon={<Sparkles size={12} className="text-ember" />}
               onClick={() => uncovered.filter((j) => j.priority === 'high').slice(0, 4).forEach((j, i) => setTimeout(() => gen(j), i * 300))}>
-              優先度「高」の未カバーをまとめて作る
+              {t('sidebar.generateHighPriority')}
             </Button>
           )}
         </div>
@@ -215,18 +219,18 @@ function Coverage() {
                   </div>
                   <p className="mt-0.5 text-[11.5px] text-mute">{j.rationale}</p>
                   <details className="mt-1">
-                    <summary className="cursor-pointer text-[11px] text-fg-2">手順 {j.outline.length}</summary>
+                    <summary className="cursor-pointer text-[11px] text-fg-2">{t('sidebar.stepsCount', { n: j.outline.length })}</summary>
                     <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11.5px] text-fg-2">{j.outline.map((o, i) => <li key={i}>{o}</li>)}</ol>
                   </details>
                 </div>
               </div>
               <div className="mt-1.5 flex justify-end">
                 {j.covered_by ? (
-                  <Button size="sm" variant="ghost" onClick={() => openTab('flow', j.covered_by!, j.title)}>フローを開く</Button>
+                  <Button size="sm" variant="ghost" onClick={() => openTab('flow', j.covered_by!, j.title)}>{t('sidebar.openFlow')}</Button>
                 ) : generating.has(j.id) ? (
-                  <span className="flex items-center gap-1 text-[11.5px] text-ember"><Spinner size={11} />作成中</span>
+                  <span className="flex items-center gap-1 text-[11.5px] text-ember"><Spinner size={11} />{t('sidebar.generating')}</span>
                 ) : (
-                  <Button size="sm" variant="subtle" icon={<Sparkles size={11} className="text-ember" />} onClick={() => gen(j)}>テストを作る</Button>
+                  <Button size="sm" variant="subtle" icon={<Sparkles size={11} className="text-ember" />} onClick={() => gen(j)}>{t('sidebar.generateTest')}</Button>
                 )}
               </div>
             </li>
@@ -234,7 +238,7 @@ function Coverage() {
         </ul>
         {p.screens.length > 0 && (
           <details className="mt-3">
-            <summary className="cursor-pointer text-[12px] font-semibold text-fg-2">画面 {p.screens.length}</summary>
+            <summary className="cursor-pointer text-[12px] font-semibold text-fg-2">{t('sidebar.screensCount', { n: p.screens.length })}</summary>
             <ul className="mt-1 space-y-1">
               {p.screens.map((s) => (
                 <li key={s.path + s.name} className="text-[11.5px]">
@@ -251,14 +255,15 @@ function Coverage() {
 }
 
 function RunsList() {
+  const { t } = useI18n();
   const runs = useRunIndex();
   return (
     <>
-      <SectionTitle>実行履歴</SectionTitle>
+      <SectionTitle>{t('sidebar.runs')}</SectionTitle>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        {runs.length === 0 && <Empty title="まだ実行していません">フローを開いて ⌘↵ で実行できます。</Empty>}
+        {runs.length === 0 && <Empty title={t('sidebar.noRuns')}>{t('sidebar.noRunsBody')}</Empty>}
         {runs.map((r) => (
-          <button key={r.id} type="button" onClick={() => openTab('run', r.id, `実行 ${r.flow_id}`)} className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-ink-2">
+          <button key={r.id} type="button" onClick={() => openTab('run', r.id, t('tab.run', { id: r.flow_id }))} className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-ink-2">
             <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: STATUS_COLOR[r.status] }} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[12.5px]">{r.flow_title}</div>
@@ -266,9 +271,9 @@ function RunsList() {
                 <span>{fmtAgo(r.started_at)}</span>
                 <span>{fmtMs(r.duration_ms)}</span>
                 <span>{r.passed}/{r.total}</span>
-                {r.cache.replayed > 0 && <span className="text-tide">再生 {r.cache.replayed}</span>}
+                {r.cache.replayed > 0 && <span className="text-tide">{t('sidebar.replayedCount', { n: r.cache.replayed })}</span>}
                 {r.strict_cache && <span className="text-steel">strict</span>}
-                {r.has_triage && <span className="text-ember">切り分け済み</span>}
+                {r.has_triage && <span className="text-ember">{t('sidebar.triaged')}</span>}
               </div>
             </div>
           </button>
@@ -279,19 +284,20 @@ function RunsList() {
 }
 
 function JobsList() {
+  const { t } = useI18n();
   const repo = useStore((s) => s.repo);
   const jobs = useStore((s) => s.jobs).filter((j) => !j.repo || j.repo === repo);
   return (
     <>
-      <SectionTitle>作業</SectionTitle>
+      <SectionTitle>{t('sidebar.jobs')}</SectionTitle>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        {jobs.length === 0 && <Empty title="作業はまだありません" />}
+        {jobs.length === 0 && <Empty title={t('sidebar.noJobs')} />}
         {jobs.map((j) => (
           <button key={j.id} type="button" onClick={() => setState({ aiJob: j.id, aiPanel: true })} className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-ink-2">
             <span className="mt-0.5"><JobIcon job={j} /></span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[12.5px]">{j.title}</div>
-              <div className="text-[11px] text-mute">{fmtAgo(j.started_at)}{j.cost_usd ? `　$${j.cost_usd.toFixed(3)}` : ''}</div>
+              <div className="text-[11px] text-mute">{fmtAgo(j.started_at)}{j.cost_usd ? `  $${j.cost_usd.toFixed(3)}` : ''}</div>
             </div>
           </button>
         ))}

@@ -14,6 +14,7 @@
 //!   - assert: ようこそメッセージが表示されている
 //! ```
 
+use crate::i18n::{is_ja, tr};
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
@@ -144,6 +145,7 @@ pub struct Expectation {
 
 impl Expectation {
     pub fn describe(&self) -> String {
+        let ja = is_ja();
         let mut parts = Vec::new();
         if let Some(u) = &self.url {
             parts.push(format!("URL = {u}"));
@@ -154,24 +156,36 @@ impl Expectation {
         if !self.locator.is_empty() {
             let target = self.locator.describe();
             if let Some(t) = &self.has_text {
-                parts.push(format!("{target} のテキストが \"{t}\""));
+                parts.push(if ja { format!("{target} のテキストが \"{t}\"") } else { format!("{target} has text \"{t}\"") });
             } else if let Some(t) = &self.contains {
-                parts.push(format!("{target} が \"{t}\" を含む"));
+                parts.push(if ja { format!("{target} が \"{t}\" を含む") } else { format!("{target} contains \"{t}\"") });
             } else if let Some(v) = &self.value {
-                parts.push(format!("{target} の値が \"{v}\""));
+                parts.push(if ja { format!("{target} の値が \"{v}\"") } else { format!("{target} has value \"{v}\"") });
             } else if let Some(c) = self.count {
-                parts.push(format!("{target} が {c} 件"));
+                parts.push(if ja { format!("{target} が {c} 件") } else { format!("{target} count = {c}") });
             } else if self.hidden == Some(true) || self.visible == Some(false) {
-                parts.push(format!("{target} が非表示"));
+                parts.push(if ja { format!("{target} が非表示") } else { format!("{target} is hidden") });
             } else if let Some(e) = self.enabled {
-                parts.push(format!("{target} が{}", if e { "有効" } else { "無効" }));
+                parts.push(if ja {
+                    format!("{target} が{}", if e { "有効" } else { "無効" })
+                } else {
+                    format!("{target} is {}", if e { "enabled" } else { "disabled" })
+                });
             } else if let Some(c) = self.checked {
-                parts.push(format!("{target} が{}", if c { "チェック済み" } else { "未チェック" }));
+                parts.push(if ja {
+                    format!("{target} が{}", if c { "チェック済み" } else { "未チェック" })
+                } else {
+                    format!("{target} is {}", if c { "checked" } else { "unchecked" })
+                });
             } else {
-                parts.push(format!("{target} が表示"));
+                parts.push(if ja { format!("{target} が表示") } else { format!("{target} is visible") });
             }
         }
-        if parts.is_empty() { "(検証なし)".into() } else { parts.join(" / ") }
+        if parts.is_empty() {
+            tr("(検証なし)", "(no assertion)").into()
+        } else {
+            parts.join(" / ")
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -346,12 +360,13 @@ pub struct ParseIssue {
 
 /// YAML テキストをフローに変換する。`id` はファイル名から渡す。
 pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
+    let ja = is_ja();
     let root: Value = serde_yaml::from_str(text).map_err(|e| ParseIssue {
-        message: format!("YAML の構文エラー: {e}"),
+        message: if ja { format!("YAML の構文エラー: {e}") } else { format!("YAML syntax error: {e}") },
         line: e.location().map(|l| l.line()),
     })?;
     let map = root.as_mapping().ok_or_else(|| ParseIssue {
-        message: "フローのトップレベルはマップである必要があります".into(),
+        message: tr("フローのトップレベルはマップである必要があります", "Flow top level must be a YAML mapping").into(),
         line: Some(1),
     })?;
     let step_lines = locate_step_lines(text);
@@ -368,7 +383,7 @@ pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
     };
     let viewport = match map.get(Value::from("viewport")) {
         Some(v) => Some(serde_yaml::from_value::<Viewport>(v.clone()).map_err(|e| ParseIssue {
-            message: format!("viewport の形式が不正です: {e}"),
+            message: if ja { format!("viewport の形式が不正です: {e}") } else { format!("Invalid `viewport`: {e}") },
             line: find_key_line(text, "viewport"),
         })?),
         None => None,
@@ -386,14 +401,14 @@ pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
             .contains(&key)
         {
             return Err(ParseIssue {
-                message: format!("未知のトップレベルキー `{key}` です"),
+                message: if ja { format!("未知のトップレベルキー `{key}` です") } else { format!("Unknown top-level key `{key}`") },
                 line: find_key_line(text, key),
             });
         }
     }
 
     let steps_val = map.get(Value::from("steps")).ok_or_else(|| ParseIssue {
-        message: "`steps` がありません".into(),
+        message: tr("`steps` がありません", "Missing `steps`").into(),
         line: Some(1),
     })?;
     let seq = match steps_val {
@@ -401,7 +416,7 @@ pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
         Value::Null => Vec::new(),
         _ => {
             return Err(ParseIssue {
-                message: "`steps` は配列である必要があります".into(),
+                message: tr("`steps` は配列である必要があります", "`steps` must be a list").into(),
                 line: find_key_line(text, "steps"),
             });
         }
@@ -410,7 +425,7 @@ pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
     for (i, raw) in seq.iter().enumerate() {
         let line = step_lines.get(i).copied();
         let mut step = parse_step(raw).map_err(|e| ParseIssue {
-            message: format!("ステップ {}: {e}", i + 1),
+            message: if ja { format!("ステップ {}: {e}", i + 1) } else { format!("Step {}: {e}", i + 1) },
             line,
         })?;
         step.line = line;
@@ -432,6 +447,7 @@ pub fn parse_flow(id: &str, text: &str) -> Result<Flow, ParseIssue> {
 
 /// 1 ステップ（YAML 値）をパースする。AI の出力（決定論的ステップ配列）の検証にも使う。
 pub fn parse_step(raw: &Value) -> Result<Step> {
+    let ja = is_ja();
     let map = match raw {
         Value::Mapping(m) => m.clone(),
         Value::String(s) => {
@@ -440,24 +456,29 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
             m.insert(Value::from("act"), Value::from(s.clone()));
             m
         }
-        _ => bail!("ステップはマップで書いてください（例: `- click: ログイン`）"),
+        _ => bail!("{}", tr("ステップはマップで書いてください（例: `- click: ログイン`）", "Each step must be a mapping (e.g. `- click: Sign in`)")),
     };
     let mut primary: Option<(&str, &Value)> = None;
     for (k, v) in &map {
-        let key = k.as_str().ok_or_else(|| anyhow!("キーは文字列である必要があります"))?;
+        let key = k.as_str().ok_or_else(|| anyhow!("{}", tr("キーは文字列である必要があります", "Key must be a string")))?;
         if STEP_KEYS.contains(&key) {
             if let Some((prev, _)) = primary {
-                bail!("1 ステップにアクションが 2 つあります（`{prev}` と `{key}`）。ステップを分けてください");
+                if ja {
+                    bail!("1 ステップにアクションが 2 つあります（`{prev}` と `{key}`）。ステップを分けてください");
+                } else {
+                    bail!("Two actions in one step (`{prev}` and `{key}`). Split them into separate steps");
+                }
             }
             primary = Some((key, v));
         } else if !STEP_META_KEYS.contains(&key) {
-            bail!(
-                "未知のキー `{key}` です。使えるアクション: {}",
-                STEP_KEYS.join(", ")
-            );
+            if ja {
+                bail!("未知のキー `{key}` です。使えるアクション: {}", STEP_KEYS.join(", "));
+            } else {
+                bail!("Unknown key `{key}`. Allowed actions: {}", STEP_KEYS.join(", "));
+            }
         }
     }
-    let (key, val) = primary.ok_or_else(|| anyhow!("アクションのキーがありません"))?;
+    let (key, val) = primary.ok_or_else(|| anyhow!("{}", tr("アクションのキーがありません", "Missing action key")))?;
     let kind = match key {
         "open" => StepKind::Open { url: req_string(val, "open")? },
         "act" => StepKind::Act { instruction: req_string(val, "act")? },
@@ -471,7 +492,7 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
             let (loc, rest) = split_locator(val, &["value"])?;
             let value = rest
                 .get("value")
-                .ok_or_else(|| anyhow!("fill には value が必要です"))?
+                .ok_or_else(|| anyhow!("{}", tr("fill には value が必要です", "`fill` requires `value`")))?
                 .clone();
             StepKind::Fill { target: loc, value }
         }
@@ -479,7 +500,7 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
             let (loc, rest) = split_locator(val, &["option"])?;
             let option = rest
                 .get("option")
-                .ok_or_else(|| anyhow!("select には option が必要です"))?
+                .ok_or_else(|| anyhow!("{}", tr("select には option が必要です", "`select` requires `option`")))?
                 .clone();
             StepKind::Select { target: loc, option }
         }
@@ -487,7 +508,7 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
             Value::Mapping(_) => {
                 let (loc, rest) = split_locator(val, &["key"])?;
                 let key =
-                    rest.get("key").ok_or_else(|| anyhow!("press には key が必要です"))?.clone();
+                    rest.get("key").ok_or_else(|| anyhow!("{}", tr("press には key が必要です", "`press` requires `key`")))?.clone();
                 StepKind::Press { key, target: if loc.is_empty() { None } else { Some(loc) } }
             }
             other => StepKind::Press { key: req_string(other, "press")?, target: None },
@@ -499,7 +520,7 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
         "expect" => {
             let e = parse_expectation(val)?;
             if e.is_empty() {
-                bail!("expect に検証対象（role / text / url など）がありません");
+                bail!("{}", tr("expect に検証対象（role / text / url など）がありません", "`expect` has no assertion target (role / text / url / etc.)"));
             }
             StepKind::Expect { expect: e }
         }
@@ -512,7 +533,7 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
             other => {
                 let e = parse_expectation(other)?;
                 if e.is_empty() {
-                    bail!("wait の対象がありません");
+                    bail!("{}", tr("wait の対象がありません", "`wait` has no target"));
                 }
                 StepKind::Wait { expect: Some(e), ms: None }
             }
@@ -530,7 +551,13 @@ pub fn parse_step(raw: &Value) -> Result<Step> {
 fn req_string(v: &Value, key: &str) -> Result<String> {
     scalar_to_string(v)
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| anyhow!("`{key}` には文字列を指定してください"))
+        .ok_or_else(|| {
+            if is_ja() {
+                anyhow!("`{key}` には文字列を指定してください")
+            } else {
+                anyhow!("`{key}` requires a non-empty string")
+            }
+        })
 }
 
 fn scalar_to_string(v: &Value) -> Option<String> {
@@ -561,16 +588,21 @@ const LOCATOR_KEYS: &[&str] = &[
 fn parse_locator(v: &Value) -> Result<Locator> {
     let (loc, rest) = split_locator(v, &[])?;
     if let Some(k) = rest.keys().next() {
-        bail!("未知のキー `{k}` です");
+        if is_ja() {
+            bail!("未知のキー `{k}` です");
+        } else {
+            bail!("Unknown key `{k}`");
+        }
     }
     if loc.is_empty() {
-        bail!("要素の指定（role / label / text / testId など）がありません");
+        bail!("{}", tr("要素の指定（role / label / text / testId など）がありません", "Missing locator (role / label / text / testId / etc.)"));
     }
     Ok(loc)
 }
 
 /// ロケーター部分と、それ以外の許可キー（value / option / key）を分離する。
 fn split_locator(v: &Value, extra: &[&str]) -> Result<(Locator, BTreeMap<String, String>)> {
+    let ja = is_ja();
     match v {
         Value::String(s) => Ok((Locator::smart(s.clone()), BTreeMap::new())),
         Value::Mapping(m) => {
@@ -582,23 +614,35 @@ fn split_locator(v: &Value, extra: &[&str]) -> Result<(Locator, BTreeMap<String,
                     loc_map.insert(k.clone(), val.clone());
                 } else if extra.contains(&key) {
                     rest.insert(key.to_string(), scalar_to_string(val).unwrap_or_default());
-                } else {
+                } else if ja {
                     bail!(
                         "未知のキー `{key}` です（使えるキー: {}{}）",
                         LOCATOR_KEYS.join(", "),
                         if extra.is_empty() { String::new() } else { format!(", {}", extra.join(", ")) }
                     );
+                } else {
+                    bail!(
+                        "Unknown key `{key}` (allowed keys: {}{})",
+                        LOCATOR_KEYS.join(", "),
+                        if extra.is_empty() { String::new() } else { format!(", {}", extra.join(", ")) }
+                    );
                 }
             }
-            let loc: Locator = serde_yaml::from_value(Value::Mapping(loc_map))
-                .map_err(|e| anyhow!("要素の指定が不正です: {e}"))?;
+            let loc: Locator = serde_yaml::from_value(Value::Mapping(loc_map)).map_err(|e| {
+                if ja {
+                    anyhow!("要素の指定が不正です: {e}")
+                } else {
+                    anyhow!("Invalid locator: {e}")
+                }
+            })?;
             Ok((loc, rest))
         }
-        _ => bail!("要素の指定は文字列かマップで書いてください"),
+        _ => bail!("{}", tr("要素の指定は文字列かマップで書いてください", "Locator must be a string or mapping")),
     }
 }
 
 fn parse_expectation(v: &Value) -> Result<Expectation> {
+    let ja = is_ja();
     match v {
         Value::String(s) => {
             // `expect: ログアウト` は「その要素が表示されている」の省略形
@@ -623,12 +667,22 @@ fn parse_expectation(v: &Value) -> Result<Expectation> {
             .concat();
             for k in mm.keys().filter_map(|k| k.as_str()) {
                 if !allowed.contains(&k) {
-                    bail!("expect の未知のキー `{k}` です");
+                    if ja {
+                        bail!("expect の未知のキー `{k}` です");
+                    } else {
+                        bail!("Unknown key `{k}` in `expect`");
+                    }
                 }
             }
-            serde_yaml::from_value(Value::Mapping(mm)).map_err(|e| anyhow!("expect が不正です: {e}"))
+            serde_yaml::from_value(Value::Mapping(mm)).map_err(|e| {
+                if ja {
+                    anyhow!("expect が不正です: {e}")
+                } else {
+                    anyhow!("Invalid `expect`: {e}")
+                }
+            })
         }
-        _ => bail!("expect は文字列かマップで書いてください"),
+        _ => bail!("{}", tr("expect は文字列かマップで書いてください", "`expect` must be a string or mapping")),
     }
 }
 
@@ -932,11 +986,18 @@ pub fn splice_steps_text(text: &str, flow: &Flow, index: usize, replacement: &[S
 
 /// 決定論的ステップ配列（AI の出力・キャッシュ）を JSON 値から読む。
 pub fn parse_steps_json(v: &serde_json::Value) -> Result<Vec<Step>> {
-    let arr = v.as_array().ok_or_else(|| anyhow!("steps は配列である必要があります"))?;
+    let ja = is_ja();
+    let arr = v.as_array().ok_or_else(|| anyhow!("{}", tr("steps は配列である必要があります", "`steps` must be an array")))?;
     let mut out = Vec::new();
     for (i, item) in arr.iter().enumerate() {
         let yaml: Value = serde_yaml::to_value(item)?;
-        let step = parse_step(&yaml).map_err(|e| anyhow!("ステップ {}: {e}", i + 1))?;
+        let step = parse_step(&yaml).map_err(|e| {
+            if ja {
+                anyhow!("ステップ {}: {e}", i + 1)
+            } else {
+                anyhow!("Step {}: {e}", i + 1)
+            }
+        })?;
         out.push(step);
     }
     Ok(out)
@@ -1094,7 +1155,7 @@ steps:
     #[test]
     fn rejects_two_actions_in_one_step() {
         let err = parse_flow("x", "title: x\nsteps:\n  - click: a\n    fill: b\n").unwrap_err();
-        assert!(err.message.contains("2 つ"));
+        assert!(err.message.contains("click") && err.message.contains("fill"), "{}", err.message);
         assert_eq!(err.line, Some(3));
     }
 

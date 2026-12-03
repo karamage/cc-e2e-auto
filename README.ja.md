@@ -39,6 +39,8 @@
 > フロー、操作の記録、AI によるリポジトリ解析の結果は、すべて対象リポジトリの `.cc-e2e/` に置く普通のファイルです。プルリクエストでレビューでき、SaaS もデータベースも要りません。AI はログイン済みのローカルの `claude` CLI を読み取り専用で呼びます。CI では `cc-e2e-studio run --strict` で記録を再生するのでモデルを呼ばず、`export` を使えば素の Playwright spec にも書き出せます。特定のツールに縛られることはありません。
 
 > [!NOTE]
+> スタジオ UI・macOS メニュー・静的診断・CLI 出力・AI の生成出力は**日本語・英語**に対応しています（OS / ブラウザの言語を自動判定し、タイトルバー・設定・`--lang`・`CC_E2E_LANG` から切り替えられます）。
+>
 > 本プロジェクトは個人による独立したもので、Anthropic や Microsoft とは関係がなく、承認や支援も受けていません。Claude は Anthropic, PBC の商標で、Playwright は Microsoft Corporation の商標です。
 
 ## 🌟 なぜ作ったか
@@ -198,7 +200,7 @@ steps:
 ## 💻 CLI
 
 ```bash
-cc-e2e-studio                       # デスクトップアプリ（既定）
+cc-e2e-studio [--lang auto|en|ja]   # デスクトップアプリ（既定）
 cc-e2e-studio studio [PATH] [--port 4180] [--open]
 cc-e2e-studio run    [PATH] [--flow ID] [--strict] [--no-ai] [--headed] [--base-url URL] [--json]
 cc-e2e-studio check  [PATH] [--json]        # 静的診断。エラーがあれば終了コード 2

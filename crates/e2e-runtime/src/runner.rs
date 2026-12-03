@@ -10,6 +10,7 @@ use crate::driver::{Driver, DriverError, LaunchOptions};
 use anyhow::{Result, anyhow};
 use e2e_core::cache::{CacheEntry, CacheStats, FlowCache, step_cache_key};
 use e2e_core::flow::{Flow, Step, StepKind, interpolate};
+use e2e_core::i18n::{is_ja, tr};
 use e2e_core::report::{
     AiCallInfo, RunEvent, RunReport, RunStatus, StepResult, StepSource, StepStatus,
 };
@@ -158,14 +159,27 @@ impl Ctx<'_> {
         let start_url = self.driver.observe(None).await.ok().map(|o| o.url).unwrap_or_default();
 
         if let Some(entry) = cache.entries.get(&key) {
-            emit_log(self.opts, "info", format!("キャッシュから再生: {}（{} 操作）", instruction, entry.steps.len()));
+            let ja = is_ja();
+            emit_log(
+                self.opts,
+                "info",
+                if ja {
+                    format!("キャッシュから再生: {}（{} 操作）", instruction, entry.steps.len())
+                } else {
+                    format!("Replaying from cache: {} ({} actions)", instruction, entry.steps.len())
+                },
+            );
             let mut broken: Option<String> = None;
             for s in &entry.steps {
                 if let Some(t) = step_target(s) {
                     let env = self.env_lookup();
                     let concrete_t = interpolate_step(s, &self.opts.flow.vars, &env).ok().and_then(|cs| step_target(&cs).cloned()).unwrap_or_else(|| t.clone());
                     if !self.driver.probe(&concrete_t, self.opts.step_timeout_ms.min(5000)).await {
-                        broken = Some(format!("記録の要素が見つかりません: {}", t.describe()));
+                        broken = Some(if ja {
+                            format!("記録の要素が見つかりません: {}", t.describe())
+                        } else {
+                            format!("Recorded element not found: {}", t.describe())
+                        });
                         break;
                     }
                 }
@@ -187,9 +201,22 @@ impl Ctx<'_> {
                 }
                 Some(reason) => {
                     if self.opts.strict_cache || self.opts.no_ai {
-                        return (Err(format!("キャッシュの再生が崩れました（strict のため AI に引き継ぎません）: {reason}")), StepSource::Replayed, executed.into_iter().map(|(s, _)| s).collect(), None, None);
+                        let msg = if ja {
+                            format!("キャッシュの再生が崩れました（strict のため AI に引き継ぎません）: {reason}")
+                        } else {
+                            format!("Cache replay broke (not handing off to AI in strict mode): {reason}")
+                        };
+                        return (Err(msg), StepSource::Replayed, executed.into_iter().map(|(s, _)| s).collect(), None, None);
                     }
-                    emit_log(self.opts, "warn", format!("再生が崩れたため AI に引き継ぎます: {reason}"));
+                    emit_log(
+                        self.opts,
+                        "warn",
+                        if ja {
+                            format!("再生が崩れたため AI に引き継ぎます: {reason}")
+                        } else {
+                            format!("Replay broke; handing off to AI: {reason}")
+                        },
+                    );
                     self.report.cache.handed_off += 1;
                     source = StepSource::HandedOff;
                 }
@@ -197,7 +224,17 @@ impl Ctx<'_> {
         } else {
             self.report.cache.missed += 1;
             if self.opts.strict_cache || self.opts.no_ai {
-                return (Err("キャッシュに記録がありません（strict モード）。一度通常モードで実行して記録してください".into()), StepSource::Ai, vec![], None, None);
+                return (
+                    Err(tr(
+                        "キャッシュに記録がありません（strict モード）。一度通常モードで実行して記録してください",
+                        "No cached recording (strict mode). Run once in normal mode to record",
+                    )
+                    .into()),
+                    StepSource::Ai,
+                    vec![],
+                    None,
+                    None,
+                );
             }
         }
 
@@ -205,17 +242,29 @@ impl Ctx<'_> {
         let vars_hint = self.opts.flow.vars.keys().map(|k| format!("${{{k}}}")).chain(["${env.NAME}".to_string()]).collect::<Vec<_>>().join(", ");
         let mut last_reason = None;
         for round in 0..self.opts.max_act_rounds.max(1) {
+            let ja = is_ja();
             if self.opts.cancel.load(Ordering::Relaxed) {
-                return (Err("キャンセルされました".into()), source, vec![], last_reason, None);
+                return (Err(tr("キャンセルされました", "Cancelled").into()), source, vec![], last_reason, None);
             }
             let shot = self.shot_path(&format!("act-{:02}-r{}.jpg", index + 1, round + 1));
             let obs = match self.driver.observe(Some(&shot)).await {
                 Ok(o) => o,
-                Err(e) => return (Err(format!("画面を観測できません: {}", e.message)), source, vec![], None, None),
+                Err(e) => {
+                    let msg = if ja { format!("画面を観測できません: {}", e.message) } else { format!("Failed to observe page: {}", e.message) };
+                    return (Err(msg), source, vec![], None, None);
+                }
             };
             // アクセシビリティツリーが乏しい画面（canvas など）や 2 ラウンド目以降は画像も見せる
             let use_shot = round > 0 || obs.aria.len() < 400;
-            emit_log(self.opts, "ai", format!("AI が act を解決中（ラウンド {}）: {instruction}", round + 1));
+            emit_log(
+                self.opts,
+                "ai",
+                if ja {
+                    format!("AI が act を解決中（ラウンド {}）: {instruction}", round + 1)
+                } else {
+                    format!("AI resolving act (round {}): {instruction}", round + 1)
+                },
+            );
             let decision = resolve_act(
                 ActInput {
                     instruction,
@@ -234,14 +283,22 @@ impl Ctx<'_> {
             .await;
             let decision = match decision {
                 Ok(d) => d,
-                Err(e) => return (Err(format!("AI の呼び出しに失敗しました: {e}")), source, vec![], None, None),
+                Err(e) => {
+                    let msg = if ja { format!("AI の呼び出しに失敗しました: {e}") } else { format!("AI call failed: {e}") };
+                    return (Err(msg), source, vec![], None, None);
+                }
             };
             self.record_ai("act", &decision.response);
             last_reason = Some(decision.reason.clone());
             match decision.status.as_str() {
                 "done" => break,
                 "impossible" => {
-                    return (Err(format!("AI がこの画面では達成できないと判断しました: {}", decision.reason)), source, executed.into_iter().filter(|(_, r)| r.is_ok()).map(|(s, _)| s).collect(), last_reason, None);
+                    let msg = if ja {
+                        format!("AI がこの画面では達成できないと判断しました: {}", decision.reason)
+                    } else {
+                        format!("AI determined this cannot be achieved from the current screen: {}", decision.reason)
+                    };
+                    return (Err(msg), source, executed.into_iter().filter(|(_, r)| r.is_ok()).map(|(s, _)| s).collect(), last_reason, None);
                 }
                 _ => {
                     if decision.steps.is_empty() {
@@ -252,7 +309,7 @@ impl Ctx<'_> {
                         match self.perform(&s).await {
                             Ok(_) => executed.push((s, Ok(()))),
                             Err(e) => {
-                                emit_log(self.opts, "warn", format!("操作に失敗: {e}"));
+                                emit_log(self.opts, "warn", if ja { format!("操作に失敗: {e}") } else { format!("Action failed: {e}") });
                                 executed.push((s, Err(e)));
                                 break; // 残りは画面を見直してから決め直す
                             }
@@ -262,7 +319,14 @@ impl Ctx<'_> {
             }
             if round + 1 == self.opts.max_act_rounds.max(1) {
                 // 最終ラウンドの後にもう一度だけ完了を確かめる機会は与えず、成功扱いで後続の検証に委ねる
-                emit_log(self.opts, "warn", "act の最大ラウンドに達しました。後続の検証で結果を確かめます");
+                emit_log(
+                    self.opts,
+                    "warn",
+                    tr(
+                        "act の最大ラウンドに達しました。後続の検証で結果を確かめます",
+                        "Reached max rounds for act. Deferring verification to subsequent assertions",
+                    ),
+                );
             }
         }
         let ok_steps: Vec<Step> = executed.iter().filter(|(_, r)| r.is_ok()).map(|(s, _)| s.clone()).collect();
@@ -339,13 +403,12 @@ pub async fn run_flow(opts: RunOptions, progress: ProgressFn) -> RunReport {
     let missing = crate::secrets::missing_env(&flow, &opts.env);
     if !missing.is_empty() {
         let names = missing.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
-        return finish(
-            report,
-            &opts,
-            RunStatus::Error,
-            Some(format!("環境変数 {names} が未設定です。スタジオの 設定 › シークレット で値を登録するか、起動前に export してください")),
-            t0,
-        );
+        let msg = if is_ja() {
+            format!("環境変数 {names} が未設定です。スタジオの 設定 › シークレット で値を登録するか、起動前に export してください")
+        } else {
+            format!("Environment variable(s) {names} not set. Add them in Studio under Settings › Secrets or export them before running")
+        };
+        return finish(report, &opts, RunStatus::Error, Some(msg), t0);
     }
 
     let driver = match Driver::spawn().await {
@@ -370,7 +433,11 @@ pub async fn run_flow(opts: RunOptions, progress: ProgressFn) -> RunReport {
         if let Some(start) = &flow.start
             && let Err(e) = ctx.perform(&Step::new(StepKind::Open { url: start.clone() })).await {
                 status = RunStatus::Failed;
-                ctx.report.error = Some(format!("start のページを開けません: {e}"));
+                ctx.report.error = Some(if is_ja() {
+                    format!("start のページを開けません: {e}")
+                } else {
+                    format!("Failed to open `start` page: {e}")
+                });
             }
         if status == RunStatus::Passed {
             for (i, step) in flow.steps.iter().enumerate() {
@@ -394,14 +461,25 @@ pub async fn run_flow(opts: RunOptions, progress: ProgressFn) -> RunReport {
                         (res, src, steps, reason, vec![])
                     }
                     StepKind::Assert { claim } => {
+                        let ja = is_ja();
                         if opts.no_ai {
-                            (Err("AI 無しモードでは自然言語の assert を判定できません（Harden で expect に固定してください）".to_string()), StepSource::AiJudge, vec![], None, vec![])
+                            (
+                                Err(tr(
+                                    "AI 無しモードでは自然言語の assert を判定できません（Harden で expect に固定してください）",
+                                    "Cannot judge natural-language assert in --no-ai mode (use Harden to convert to expect)",
+                                )
+                                .to_string()),
+                                StepSource::AiJudge,
+                                vec![],
+                                None,
+                                vec![],
+                            )
                         } else {
                             let shot = ctx.shot_path(&format!("assert-{:02}.jpg", i + 1));
                             match driver.observe(Some(&shot)).await {
                                 Err(e) => (Err(e.message), StepSource::AiJudge, vec![], None, vec![]),
                                 Ok(obs) => {
-                                    emit_log(&opts, "ai", format!("AI が判定中: {claim}"));
+                                    emit_log(&opts, "ai", if ja { format!("AI が判定中: {claim}") } else { format!("AI judging: {claim}") });
                                     let claim_i = {
                                         let env = ctx.env_lookup();
                                         interpolate(claim, &flow.vars, &env).unwrap_or_else(|_| claim.clone())
@@ -409,11 +487,29 @@ pub async fn run_flow(opts: RunOptions, progress: ProgressFn) -> RunReport {
                                     match judge_assert(&claim_i, &obs.url, &obs.title, &obs.aria, &shot, opts.judge_model.clone(), &progress).await {
                                         Ok(v) => {
                                             ctx.record_ai("assert", &v.response);
-                                            let r = if v.pass { Ok(()) } else { Err(format!("主張が満たされていません: {}", v.reason)) };
-                                            let reason = if v.evidence.is_empty() { v.reason.clone() } else { format!("{}（根拠: {}）", v.reason, v.evidence.join(" / ")) };
+                                            let r = if v.pass {
+                                                Ok(())
+                                            } else if ja {
+                                                Err(format!("主張が満たされていません: {}", v.reason))
+                                            } else {
+                                                Err(format!("Assertion failed: {}", v.reason))
+                                            };
+                                            let reason = if v.evidence.is_empty() {
+                                                v.reason.clone()
+                                            } else if ja {
+                                                format!("{}（根拠: {}）", v.reason, v.evidence.join(" / "))
+                                            } else {
+                                                format!("{} (evidence: {})", v.reason, v.evidence.join(" / "))
+                                            };
                                             (r, StepSource::AiJudge, vec![], Some(reason), v.harden)
                                         }
-                                        Err(e) => (Err(format!("AI の判定に失敗しました: {e}")), StepSource::AiJudge, vec![], None, vec![]),
+                                        Err(e) => (
+                                            Err(if ja { format!("AI の判定に失敗しました: {e}") } else { format!("AI judgment failed: {e}") }),
+                                            StepSource::AiJudge,
+                                            vec![],
+                                            None,
+                                            vec![],
+                                        ),
                                     }
                                 }
                             }
@@ -489,7 +585,11 @@ pub async fn run_flow(opts: RunOptions, progress: ProgressFn) -> RunReport {
         }
         if changed
             && let Err(e) = write_file(&opts.repo, &cache_rel_path(&flow.id), &c.to_pretty_json()) {
-                emit_log(&opts, "warn", format!("キャッシュを保存できません: {e}"));
+                emit_log(
+                    &opts,
+                    "warn",
+                    if is_ja() { format!("キャッシュを保存できません: {e}") } else { format!("Failed to save cache: {e}") },
+                );
             }
     }
     finish(report, &opts, status, None, t0)

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bug, CheckCircle2, CircleAlert, ClipboardCopy, FileSearch, GitCompare, Search, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { currentText, startJob } from '../lib/actions';
+import { t as tr, useI18n } from '../lib/i18n';
 import { getState, openTab, setState, toast, useStore } from '../lib/store';
 import type { Job, ReviewResult, Triage } from '../lib/types';
 import { fmtAgo, fmtMs } from '../lib/steps';
@@ -11,6 +12,7 @@ import { Button, IconButton, Pill, Spinner } from './ui';
 type Mode = 'generate' | 'edit' | 'review';
 
 export function AiPanel() {
+  const { t } = useI18n();
   const repo = useStore((s) => s.repo);
   const activeTab = useStore((s) => s.activeTab);
   const jobs = useStore((s) => s.jobs);
@@ -40,16 +42,16 @@ export function AiPanel() {
   };
 
   const modes: { id: Mode; label: string; icon: React.ReactNode; disabled?: boolean }[] = [
-    { id: 'generate', label: '新しいテスト', icon: <Sparkles size={12} /> },
-    { id: 'edit', label: 'このフローを編集', icon: <Wand2 size={12} />, disabled: !flowId },
-    { id: 'review', label: 'レビュー', icon: <ShieldCheck size={12} />, disabled: !flowId },
+    { id: 'generate', label: t('ai.mode.generate'), icon: <Sparkles size={12} /> },
+    { id: 'edit', label: t('ai.mode.edit'), icon: <Wand2 size={12} />, disabled: !flowId },
+    { id: 'review', label: t('ai.mode.review'), icon: <ShieldCheck size={12} />, disabled: !flowId },
   ];
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-ink-1">
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
         <span className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-2"><Sparkles size={13} className="text-ember" />AI</span>
-        <IconButton icon={<X size={14} />} title="閉じる（⌘L）" onClick={() => setState({ aiPanel: false })} />
+        <IconButton icon={<X size={14} />} title={t('ai.close')} onClick={() => setState({ aiPanel: false })} />
       </div>
 
       {/* コンポーザー */}
@@ -64,8 +66,8 @@ export function AiPanel() {
         </div>
         {mode === 'review' ? (
           <div className="rounded-lg border border-line bg-ink-0 p-3 text-[12px] text-fg-2">
-            別の AI がテストを書いた人とは違う立場で「{flowTitle ?? flowId}」を読み、偽陽性・壊れやすい指定・ソースとの食い違いを探します。直した版は差分で確認してから適用できます。
-            <div className="mt-2"><Button variant="primary" icon={<ShieldCheck size={13} />} onClick={submit}>レビューを始める</Button></div>
+            {t('ai.reviewDesc', { name: flowTitle ?? flowId ?? '' })}
+            <div className="mt-2"><Button variant="primary" icon={<ShieldCheck size={13} />} onClick={submit}>{t('ai.startReview')}</Button></div>
           </div>
         ) : (
           <div className="rounded-lg border border-line bg-ink-0 focus-within:border-line-strong">
@@ -73,16 +75,16 @@ export function AiPanel() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
               }}
-              placeholder={mode === 'edit' ? `「${flowTitle ?? flowId}」をどう変えますか？` : '確かめたいことを書いてください。例: 未ログインでカートからレジに進むと、ログイン後にお届け先入力に戻れる'}
+              placeholder={mode === 'edit' ? t('ai.editPlaceholder', { name: flowTitle ?? flowId ?? '' }) : t('ai.genPlaceholder')}
               className="block w-full resize-none bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-mute" />
             <div className="flex items-center justify-between border-t border-line px-2 py-1.5">
               {mode === 'generate' ? (
                 <label className="flex items-center gap-1.5 text-[11.5px] text-mute">
                   <input type="checkbox" checked={autoReview} onChange={(e) => setAutoReview(e.target.checked)} className="accent-[var(--color-steel)]" />
-                  作成後に AI レビュー
+                  {t('ai.autoReview')}
                 </label>
               ) : <span />}
-              <Button variant="ember" size="sm" icon={<Sparkles size={12} />} onClick={submit} disabled={!text.trim() || !repo}>{mode === 'edit' ? '編集する' : '作成する'} ⌘↵</Button>
+              <Button variant="ember" size="sm" icon={<Sparkles size={12} />} onClick={submit} disabled={!text.trim() || !repo}>{mode === 'edit' ? t('ai.submitEdit') : t('ai.submitGen')} ⌘↵</Button>
             </div>
           </div>
         )}
@@ -92,7 +94,7 @@ export function AiPanel() {
       <div className="min-h-0 flex-1 overflow-auto">
         {focused ? <JobView job={focused} /> : (
           <div className="p-6 text-center text-[12px] text-mute">
-            AI に頼んだ作業の経過と結果がここに出ます。リポジトリの解析・テストの作成・レビュー・失敗の切り分けはすべてローカルの <span className="font-mono text-fg-2">claude -p</span> が読み取り専用で行い、ファイルの変更は差分を確認してから適用します。
+            {t('ai.emptyBodyPrefix')}<span className="font-mono text-fg-2">claude -p</span>{t('ai.emptyBodySuffix')}
           </div>
         )}
       </div>
@@ -121,11 +123,13 @@ export function JobIcon({ job }: { job: Job }) {
 }
 
 function JobView({ job }: { job: Job }) {
+  const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (job.status === 'running') logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [job.logs.length, job.status]);
   const elapsed = (job.finished_at ? new Date(job.finished_at).getTime() : Date.now()) - new Date(job.started_at).getTime();
+  const statusText = job.status === 'running' ? t('status.running') : job.status === 'succeeded' ? t('status.succeeded') : job.status === 'cancelled' ? t('status.cancelled') : t('status.failed');
   return (
     <div className="p-3">
       <div className="mb-2 flex items-start gap-2">
@@ -133,18 +137,18 @@ function JobView({ job }: { job: Job }) {
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-semibold">{job.title}</div>
           <div className="text-[11px] text-mute">
-            {job.status === 'running' ? '実行中' : job.status === 'succeeded' ? '完了' : job.status === 'cancelled' ? '中止' : '失敗'}　{fmtMs(elapsed)}
-            {job.cost_usd ? `　$${job.cost_usd.toFixed(3)}` : ''}
+            {statusText} · {fmtMs(elapsed)}
+            {job.cost_usd ? ` · $${job.cost_usd.toFixed(3)}` : ''}
           </div>
         </div>
-        {job.status === 'running' && <Button size="sm" variant="ghost" onClick={() => api.cancelJob(job.id)}>中止</Button>}
+        {job.status === 'running' && <Button size="sm" variant="ghost" onClick={() => api.cancelJob(job.id)}>{t('common.stop')}</Button>}
       </div>
 
       {job.error && <div className="mb-2 rounded-md bg-fail-dim/60 p-2 text-[12px] whitespace-pre-wrap text-[#ffb3b3]">{job.error}</div>}
       {job.status === 'succeeded' && job.result && <JobResult job={job} />}
 
       <div ref={logRef} className={`mt-2 space-y-0.5 overflow-auto rounded-md border border-line bg-ink-0 p-2 ${job.status === 'running' ? 'max-h-[50vh]' : 'max-h-56'}`}>
-        {job.logs.length === 0 && <div className="text-[11.5px] text-mute">待機中…</div>}
+        {job.logs.length === 0 && <div className="text-[11.5px] text-mute">{t('common.waiting')}</div>}
         {job.logs.map((l, i) => (
           <div key={i} className="flex gap-1.5 text-[11.5px] leading-snug">
             {l.level === 'tool' ? <FileSearch size={11} className="mt-[3px] shrink-0 text-steel" /> : l.level === 'ai' ? <Sparkles size={11} className="mt-[3px] shrink-0 text-ember" /> : l.level === 'error' || l.level === 'warn' ? <CircleAlert size={11} className="mt-[3px] shrink-0 text-fail" /> : <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-mute" />}
@@ -161,19 +165,20 @@ function openDiffFor(job: Job) {
   const r = job.result ?? {};
   const s = getState();
   if (job.kind === 'generate' && r.plan) {
-    setState({ diff: { title: `新しいフロー: ${r.flow.id}`, summary: r.flow.summary, flowId: r.flow.id, before: '', after: r.flow.yaml, plan: r.plan, openAfter: r.flow.id } });
+    setState({ diff: { title: tr('action.newFlowTitle', { id: r.flow.id }), summary: r.flow.summary, flowId: r.flow.id, before: '', after: r.flow.yaml, plan: r.plan, openAfter: r.flow.id } });
   } else if (job.kind === 'edit') {
-    setState({ diff: { title: `AI 編集: ${r.flow.id}`, summary: r.flow.summary, flowId: r.flow.id, before: s.drafts[r.flow.id] ?? r.base_text, after: r.flow.yaml } });
+    setState({ diff: { title: tr('action.aiEditTitle', { id: r.flow.id }), summary: r.flow.summary, flowId: r.flow.id, before: s.drafts[r.flow.id] ?? r.base_text, after: r.flow.yaml } });
   } else if (job.kind === 'review' && r.review?.revised_yaml) {
     const id = job.flow_id!;
-    setState({ diff: { title: `レビューの修正: ${id}`, summary: r.review.summary, flowId: id, before: currentText(id), after: r.review.revised_yaml, notes: r.review.findings.map((f: any) => `[${f.severity}] ${f.title}`) } });
+    setState({ diff: { title: tr('ai.reviewDiffTitle', { id }), summary: r.review.summary, flowId: id, before: currentText(id), after: r.review.revised_yaml, notes: r.review.findings.map((f: any) => `[${f.severity}] ${f.title}`) } });
   } else if (job.kind === 'triage' && r.triage?.fixed_flow) {
     const id = job.flow_id!;
-    setState({ diff: { title: `トリアージの修正: ${id}`, summary: r.triage.summary, flowId: id, before: currentText(id), after: r.triage.fixed_flow } });
+    setState({ diff: { title: tr('ai.triageDiffTitle', { id }), summary: r.triage.summary, flowId: id, before: currentText(id), after: r.triage.fixed_flow } });
   }
 }
 
 function JobResult({ job }: { job: Job }) {
+  const { t } = useI18n();
   const r = job.result;
   switch (job.kind) {
     case 'analyze': {
@@ -182,11 +187,11 @@ function JobResult({ job }: { job: Job }) {
         <div className="rounded-lg border border-line bg-ink-2 p-3 text-[12.5px]">
           <p className="text-fg-2">{p.summary}</p>
           <div className="mt-2 flex gap-3 text-[12px]">
-            <span>画面 <b>{p.screens.length}</b></span>
-            <span>ジャーニー <b>{p.journeys.length}</b></span>
+            <span>{t('ai.screens')} <b>{p.screens.length}</b></span>
+            <span>{t('ai.journeys')} <b>{p.journeys.length}</b></span>
             <span>{p.framework}</span>
           </div>
-          <Button className="mt-2" size="sm" variant="subtle" onClick={() => setState({ activity: 'coverage', sidebar: true })}>カバレッジを開く</Button>
+          <Button className="mt-2" size="sm" variant="subtle" onClick={() => setState({ activity: 'coverage', sidebar: true })}>{t('ai.openCoverage')}</Button>
         </div>
       );
     }
@@ -195,11 +200,11 @@ function JobResult({ job }: { job: Job }) {
       return (
         <div className="rounded-lg border border-line bg-ink-2 p-3 text-[12.5px]">
           <p className="text-fg-2">{r.flow.summary}</p>
-          {r.review?.score !== undefined && <p className="mt-1 text-[12px] text-mute">レビュー {r.review.score} 点・指摘 {r.review.findings.length} 件（反映済み）</p>}
+          {r.review?.score !== undefined && <p className="mt-1 text-[12px] text-mute">{t('ai.reviewApplied', { score: r.review.score, count: r.review.findings.length })}</p>}
           {(r.flow.assumptions ?? []).length > 0 && (
             <ul className="mt-1.5 list-disc pl-4 text-[12px] text-mute">{r.flow.assumptions.map((a: string, i: number) => <li key={i}>{a}</li>)}</ul>
           )}
-          <Button className="mt-2" size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>差分を確認して適用</Button>
+          <Button className="mt-2" size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>{t('ai.reviewAndApply')}</Button>
         </div>
       );
     case 'review':
@@ -212,9 +217,10 @@ function JobResult({ job }: { job: Job }) {
 }
 
 function ReviewView({ review, job }: { review: ReviewResult; job: Job }) {
+  const { t } = useI18n();
   const color = review.score >= 85 ? 'var(--color-pass)' : review.score >= 60 ? 'var(--color-ember)' : 'var(--color-fail)';
   const sevColor: Record<string, string> = { blocker: 'var(--color-fail)', should: 'var(--color-ember)', nit: 'var(--color-mute)' };
-  const sevLabel: Record<string, string> = { blocker: '要修正', should: '推奨', nit: '好み' };
+  const sevLabel: Record<string, string> = { blocker: t('ai.sev.blocker'), should: t('ai.sev.should'), nit: t('ai.sev.nit') };
   return (
     <div className="rounded-lg border border-line bg-ink-2 p-3">
       <div className="flex items-center gap-3">
@@ -228,7 +234,7 @@ function ReviewView({ review, job }: { review: ReviewResult; job: Job }) {
               <Pill color={sevColor[f.severity] ?? 'var(--color-mute)'}>{sevLabel[f.severity] ?? f.severity}</Pill>
               {f.step && job.flow_id && (
                 <button type="button" className="font-mono text-[11px] text-steel hover:underline" onClick={() => setState({ focusStep: { flowId: job.flow_id!, index: f.step! - 1, nonce: Date.now() } })}>
-                  ステップ {f.step}
+                  {t('ai.stepNumber', { n: f.step })}
                 </button>
               )}
               <span className="font-semibold">{f.title}</span>
@@ -236,44 +242,45 @@ function ReviewView({ review, job }: { review: ReviewResult; job: Job }) {
             <p className="mt-0.5 pl-1 text-fg-2">{f.detail}</p>
           </li>
         ))}
-        {review.findings.length === 0 && <li className="text-[12px] text-pass">指摘はありません</li>}
+        {review.findings.length === 0 && <li className="text-[12px] text-pass">{t('ai.noFindings')}</li>}
       </ul>
-      {review.revised_yaml && <Button className="mt-3" size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>修正版を差分で確認</Button>}
+      {review.revised_yaml && <Button className="mt-3" size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>{t('ai.reviewDiffBtn')}</Button>}
     </div>
   );
 }
 
-const VERDICT: Record<string, { label: string; color: string; hint: string }> = {
-  test_bug: { label: 'テストの不備', color: 'var(--color-steel)', hint: 'フローを直せば通ります' },
-  app_bug: { label: 'アプリの不具合', color: 'var(--color-fail)', hint: 'アプリ側の修正が必要です' },
-  flaky: { label: 'タイミング依存', color: 'var(--color-ember)', hint: '待機を足すと安定します' },
-  environment: { label: '環境の問題', color: 'var(--color-mute)', hint: 'サーバー・認証情報・ネットワークを確認してください' },
-};
-
 export function TriageView({ triage, job }: { triage: Triage; job?: Job }) {
-  const v = VERDICT[triage.verdict] ?? { label: triage.verdict, color: 'var(--color-mute)', hint: '' };
+  const { t } = useI18n();
+  const verdicts: Record<string, { label: string; color: string; hint: string }> = {
+    test_bug: { label: t('ai.verdict.test_bug'), color: 'var(--color-steel)', hint: t('ai.verdict.test_bug.hint') },
+    app_bug: { label: t('ai.verdict.app_bug'), color: 'var(--color-fail)', hint: t('ai.verdict.app_bug.hint') },
+    flaky: { label: t('ai.verdict.flaky'), color: 'var(--color-ember)', hint: t('ai.verdict.flaky.hint') },
+    environment: { label: t('ai.verdict.environment'), color: 'var(--color-mute)', hint: t('ai.verdict.environment.hint') },
+  };
+  const v = verdicts[triage.verdict] ?? { label: triage.verdict, color: 'var(--color-mute)', hint: '' };
+  const conf = triage.confidence === 'high' ? t('priority.high') : triage.confidence === 'medium' ? t('priority.medium') : t('priority.low');
   return (
     <div className="rounded-lg border bg-ink-2 p-3" style={{ borderColor: `color-mix(in srgb, ${v.color} 40%, transparent)` }}>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {triage.verdict === 'app_bug' ? <Bug size={15} style={{ color: v.color }} /> : <Search size={15} style={{ color: v.color }} />}
         <span className="text-[13px] font-semibold" style={{ color: v.color }}>{v.label}</span>
-        <span className="text-[11px] text-mute">確度 {triage.confidence === 'high' ? '高' : triage.confidence === 'medium' ? '中' : '低'}　{v.hint}</span>
+        <span className="text-[11px] text-mute">{t('ai.confidence', { level: conf })} · {v.hint}</span>
       </div>
       <p className="mt-1.5 text-[12.5px] text-fg">{triage.summary}</p>
       {triage.evidence.length > 0 && (
         <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[12px] text-fg-2">{triage.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
       )}
       <div className="mt-2 flex flex-wrap gap-2">
-        {triage.fixed_flow && job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>修正を差分で確認</Button>}
-        {triage.fixed_flow && !job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => toast('AI パネルのトリアージ結果から差分を開けます')}>修正を差分で確認</Button>}
+        {triage.fixed_flow && job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>{t('ai.reviewFixDiff')}</Button>}
+        {triage.fixed_flow && !job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => toast(t('ai.openDiffFromAiPanel'))}>{t('ai.reviewFixDiff')}</Button>}
         {triage.bug_report && (
-          <Button size="sm" variant="subtle" icon={<ClipboardCopy size={12} />} onClick={() => navigator.clipboard.writeText(triage.bug_report!).then(() => toast('不具合報告をコピーしました', 'success'))}>不具合報告をコピー</Button>
+          <Button size="sm" variant="subtle" icon={<ClipboardCopy size={12} />} onClick={() => navigator.clipboard.writeText(triage.bug_report!).then(() => toast(t('ai.bugReportCopied'), 'success'))}>{t('ai.copyBugReport')}</Button>
         )}
-        {job?.result?.run_id && <Button size="sm" variant="ghost" onClick={() => openTab('run', job.result.run_id, `実行 ${job.flow_id}`)}>実行レポート</Button>}
+        {job?.result?.run_id && <Button size="sm" variant="ghost" onClick={() => openTab('run', job.result.run_id, t('tab.run', { id: job.flow_id ?? '' }))}>{t('ai.runReport')}</Button>}
       </div>
       {triage.bug_report && (
         <details className="mt-2 text-[12px]">
-          <summary className="cursor-pointer text-mute">不具合報告の下書き</summary>
+          <summary className="cursor-pointer text-mute">{t('ai.bugReportDraft')}</summary>
           <pre className="mt-1 max-h-64 overflow-auto rounded bg-ink-0 p-2 font-mono text-[11.5px] whitespace-pre-wrap text-fg-2">{triage.bug_report}</pre>
         </details>
       )}

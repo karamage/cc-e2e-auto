@@ -1,6 +1,7 @@
 // アプリ全体のレイアウトとグローバルショートカット。
 import { useEffect, useState } from 'react';
 import { boot, runFlow, saveFlow } from './lib/actions';
+import { useI18n } from './lib/i18n';
 import { closeTab, getState, openTab, setState, useStore } from './lib/store';
 import { ActivityBar, BottomPanel, Dialog, Landing, TabBar, TitleBar, Toasts } from './components/Chrome';
 import { Sidebar } from './components/Sidebar';
@@ -14,6 +15,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { Spinner } from './components/ui';
 
 export function App() {
+  const { t } = useI18n();
   const info = useStore((s) => s.info);
   const repo = useStore((s) => s.repo);
   const ws = useStore((s) => s.ws);
@@ -56,10 +58,11 @@ export function App() {
 
   // リポジトリを開いたら概要タブを用意する
   useEffect(() => {
-    if (repo && ws && getState().tabs.length === 0) openTab('overview', repo, '概要');
+    if (repo && ws && getState().tabs.length === 0) openTab('overview', repo, t('tab.overview'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo, ws]);
 
-  if (bootError) return <div className="flex h-full items-center justify-center p-8 text-fail">サーバーに接続できません: {bootError}</div>;
+  if (bootError) return <div className="flex h-full items-center justify-center p-8 text-fail">{t('app.serverError', { error: bootError })}</div>;
   if (!info) return <div className="flex h-full items-center justify-center"><Spinner className="text-mute" /></div>;
 
   const tab = tabs.find((t) => t.key === activeTab);

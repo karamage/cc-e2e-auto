@@ -8,6 +8,7 @@
 //! - 出力は `--json-schema` の構造化 JSON で受け取り、ファイル変更はツール側が差分承認後に行う。
 
 use anyhow::{Context, Result, anyhow, bail};
+use e2e_core::i18n::{is_ja, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -135,7 +136,7 @@ fn progress_of(v: &Value) -> Option<ClaudeProgress> {
                     Some("tool_use") => {
                         let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("tool");
                         if name == "StructuredOutput" {
-                            return Some(ClaudeProgress { kind: "result".into(), text: "結果を出力".into() });
+                            return Some(ClaudeProgress { kind: "result".into(), text: tr("結果を出力", "Outputting result").into() });
                         }
                         let input = item.get("input").cloned().unwrap_or(Value::Null);
                         let hint = input
@@ -185,13 +186,13 @@ pub async fn run_claude(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .context("`claude` CLI を起動できません（インストールとログイン状態を確認してください）")?;
+        .with_context(|| tr("`claude` CLI を起動できません（インストールとログイン状態を確認してください）", "Failed to start `claude` CLI (check installation and login status)"))?;
     {
-        let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("stdin を取得できません"))?;
+        let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("{}", tr("stdin を取得できません", "Failed to open stdin")))?;
         stdin.write_all(req.prompt.as_bytes()).await?;
         stdin.shutdown().await?;
     }
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("stdout を取得できません"))?;
+    let stdout = child.stdout.take().ok_or_else(|| anyhow!("{}", tr("stdout を取得できません", "Failed to open stdout")))?;
     let stderr = child.stderr.take();
     let stderr_task = tokio::spawn(async move {
         let mut buf = String::new();
@@ -228,32 +229,52 @@ pub async fn run_claude(
     };
     if tokio::time::timeout(req.timeout, read).await.is_err() {
         let _ = child.kill().await;
-        bail!("claude（{}）が {} 秒で終わらなかったため中断しました", req.purpose, req.timeout.as_secs());
+        if is_ja() {
+            bail!("claude（{}）が {} 秒で終わらなかったため中断しました", req.purpose, req.timeout.as_secs());
+        } else {
+            bail!("claude ({}) timed out after {}s and was aborted", req.purpose, req.timeout.as_secs());
+        }
     }
     let status = child.wait().await?;
     let stderr_text = stderr_task.await.unwrap_or_default();
     let duration_ms = t0.elapsed().as_millis() as u64;
 
     let Some(res) = result else {
-        bail!(
-            "claude（{}）の出力に結果がありません（終了コード {:?}）\n{}",
-            req.purpose,
-            status.code(),
-            stderr_text.trim()
-        );
+        if is_ja() {
+            bail!(
+                "claude（{}）の出力に結果がありません（終了コード {:?}）\n{}",
+                req.purpose,
+                status.code(),
+                stderr_text.trim()
+            );
+        } else {
+            bail!(
+                "claude ({}) produced no result (exit code {:?})\n{}",
+                req.purpose,
+                status.code(),
+                stderr_text.trim()
+            );
+        }
     };
     if res.get("is_error").and_then(|e| e.as_bool()) == Some(true) {
-        bail!(
-            "claude（{}）がエラーで終了しました: {}",
-            req.purpose,
-            res.get("result").and_then(|r| r.as_str()).unwrap_or("").chars().take(800).collect::<String>()
-        );
+        let msg: String = res.get("result").and_then(|r| r.as_str()).unwrap_or("").chars().take(800).collect();
+        if is_ja() {
+            bail!("claude（{}）がエラーで終了しました: {msg}", req.purpose);
+        } else {
+            bail!("claude ({}) exited with error: {msg}", req.purpose);
+        }
     }
     let value = match res.get("structured_output") {
         Some(v) if !v.is_null() => v.clone(),
         _ => {
             let text = res.get("result").and_then(|r| r.as_str()).unwrap_or("");
-            extract_json(text).ok_or_else(|| anyhow!("claude（{}）の出力を JSON として読めません", req.purpose))?
+            extract_json(text).ok_or_else(|| {
+                if is_ja() {
+                    anyhow!("claude（{}）の出力を JSON として読めません", req.purpose)
+                } else {
+                    anyhow!("Failed to parse JSON from claude ({}) output", req.purpose)
+                }
+            })?
         }
     };
     Ok(ClaudeResponse {

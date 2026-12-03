@@ -6,6 +6,7 @@
 use crate::home::{home_dir, repo_key};
 use anyhow::{Context, Result};
 use e2e_core::flow::{Flow, referenced_vars, step_templates};
+use e2e_core::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +24,7 @@ pub fn save_secrets(repo: &Path, values: &BTreeMap<String, String>) -> Result<()
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(values)?).context("シークレットを書けません")?;
+    std::fs::write(&tmp, serde_json::to_string_pretty(values)?).with_context(|| tr("シークレットを書けません", "Failed to write secrets"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -45,7 +45,7 @@
 > Flows, recordings and the AI's repository analysis are plain files under `.cc-e2e/` in **your** repo &mdash; reviewable in pull requests, no SaaS, no database. AI runs through your local, already-logged-in `claude` CLI in a read-only sandbox. `cc-e2e-studio run --strict` replays recordings in CI without calling any model, and `export` turns every flow into a plain Playwright spec, so there is no lock-in.
 
 > [!NOTE]
-> The studio UI, CLI output and generated text are currently **Japanese**. Flows themselves can be written in any language (`act: apply coupon SAVE10` works fine). English UI is on the roadmap &mdash; contributions welcome.
+> **English and Japanese** are supported across the Studio UI, macOS menus, diagnostics, CLI output, and AI authoring. The language is auto-detected from your OS/browser locale and can be switched anytime from the title bar, Settings, `--lang <en|ja|auto>`, or `CC_E2E_LANG`. Flows themselves can be written in any language (`act: apply coupon SAVE10` works fine).
 >
 > This is an independent project, not affiliated with, endorsed by, or sponsored by Anthropic or Microsoft. Claude is a trademark of Anthropic, PBC. Playwright is a trademark of Microsoft Corporation.
 
@@ -222,7 +222,7 @@ What lives in `.cc-e2e/`:
 ## 💻 CLI
 
 ```bash
-cc-e2e-studio                       # desktop app (default)
+cc-e2e-studio [--lang auto|en|ja]   # desktop app (default)
 cc-e2e-studio studio [PATH] [--port 4180] [--open]
 cc-e2e-studio run    [PATH] [--flow ID] [--strict] [--no-ai] [--headed] [--base-url URL] [--json]
 cc-e2e-studio check  [PATH] [--json]        # static diagnostics, exit 2 on errors
@@ -328,7 +328,7 @@ Issues and pull requests are welcome. Before opening a PR, please make sure `car
 
 Areas where help is especially welcome:
 
-- 🌐 English UI / i18n
+- 🌐 Additional languages / i18n (English & Japanese are built in)
 - 🐧 Linux & 🪟 Windows support
 - 🧪 More lint rules, step kinds and Playwright export coverage
 - 🐛 Bug reports with a minimal flow that reproduces them

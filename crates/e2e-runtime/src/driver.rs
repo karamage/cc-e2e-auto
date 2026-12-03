@@ -3,6 +3,7 @@
 use crate::node_runtime::ensure_driver_script;
 use anyhow::{Context, Result, anyhow, bail};
 use e2e_core::flow::{Locator, Step, Viewport};
+use e2e_core::i18n::{current_lang, is_ja, tr};
 use e2e_core::report::ConsoleEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -62,14 +63,15 @@ impl Driver {
         let mut child = Command::new("node")
             .arg(&script)
             .current_dir(&runtime)
+            .env("CC_E2E_LANG", current_lang().code())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("node を起動できません（Node.js がインストールされているか確認してください）")?;
-        let stdout = child.stdout.take().ok_or_else(|| anyhow!("stdout を取得できません"))?;
-        let stdin = child.stdin.take().ok_or_else(|| anyhow!("stdin を取得できません"))?;
+            .with_context(|| tr("node を起動できません（Node.js がインストールされているか確認してください）", "Failed to start `node` (check that Node.js is installed)"))?;
+        let stdout = child.stdout.take().ok_or_else(|| anyhow!("{}", tr("stdout を取得できません", "Failed to open stdout")))?;
+        let stdin = child.stdin.take().ok_or_else(|| anyhow!("{}", tr("stdin を取得できません", "Failed to open stdin")))?;
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let console = Arc::new(Mutex::new(Vec::new()));
         let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
@@ -121,7 +123,7 @@ impl Driver {
                 }
                 // ドライバが落ちたら待っている要求をすべて失敗させる
                 for (_, tx) in pending.lock().await.drain() {
-                    let _ = tx.send(Err(DriverError { code: "driver_exited".into(), message: "ドライバが終了しました".into() }));
+                    let _ = tx.send(Err(DriverError { code: "driver_exited".into(), message: tr("ドライバが終了しました", "Driver exited").into() }));
                 }
             });
         }
@@ -136,8 +138,14 @@ impl Driver {
         }
         match tokio::time::timeout(Duration::from_secs(20), ready_rx).await {
             Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(msg))) => bail!("ドライバの起動に失敗しました: {msg}"),
-            _ => bail!("ドライバが応答しません（node と playwright を確認してください）"),
+            Ok(Ok(Err(msg))) => {
+                if is_ja() {
+                    bail!("ドライバの起動に失敗しました: {msg}");
+                } else {
+                    bail!("Driver failed to start: {msg}");
+                }
+            }
+            _ => bail!("{}", tr("ドライバが応答しません（node と playwright を確認してください）", "Driver did not respond (check Node.js and Playwright)")),
         }
         Ok(Self { child, stdin: Mutex::new(stdin), pending, next_id: AtomicU64::new(1), console })
     }
@@ -151,15 +159,20 @@ impl Driver {
             let mut stdin = self.stdin.lock().await;
             if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
                 self.pending.lock().await.remove(&id);
-                return Err(DriverError { code: "driver_exited".into(), message: "ドライバに書き込めません".into() });
+                return Err(DriverError { code: "driver_exited".into(), message: tr("ドライバに書き込めません", "Cannot write to driver").into() });
             }
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
-            Ok(Err(_)) => Err(DriverError { code: "driver_exited".into(), message: "ドライバが終了しました".into() }),
+            Ok(Err(_)) => Err(DriverError { code: "driver_exited".into(), message: tr("ドライバが終了しました", "Driver exited").into() }),
             Err(_) => {
                 self.pending.lock().await.remove(&id);
-                Err(DriverError { code: "timeout".into(), message: format!("ドライバの `{method}` が {}s で応答しません", timeout.as_secs()) })
+                let msg = if is_ja() {
+                    format!("ドライバの `{method}` が {}s で応答しません", timeout.as_secs())
+                } else {
+                    format!("Driver method `{method}` timed out after {}s", timeout.as_secs())
+                };
+                Err(DriverError { code: "timeout".into(), message: msg })
             }
         }
     }

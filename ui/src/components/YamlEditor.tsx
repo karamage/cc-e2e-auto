@@ -12,6 +12,7 @@ import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting } fr
 import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
 import { yaml } from '@codemirror/lang-yaml';
 import { tags as t } from '@lezer/highlight';
+import { t as tr, type MessageKey } from '../lib/i18n';
 
 export interface LineMarker { line: number; color: string; running?: boolean; title?: string }
 export interface LineDiag { line: number; severity: 'error' | 'warning' | 'info'; message: string }
@@ -84,21 +85,21 @@ const lineClassField = StateField.define<DecorationSet>({
 });
 
 // ── DSL の補完 ──
-const STEP_COMPLETIONS = [
-  { label: 'open', detail: 'ページを開く', apply: 'open: /' },
-  { label: 'act', detail: '自然言語の操作（AI が解決・記録）', apply: 'act: ' },
-  { label: 'assert', detail: '自然言語の検証（AI が判定）', apply: 'assert: ' },
-  { label: 'click', detail: 'クリック', apply: 'click: { role: button, name:  }' },
-  { label: 'fill', detail: '入力', apply: 'fill: { label: , value: "" }' },
-  { label: 'select', detail: '選択', apply: 'select: { label: , option:  }' },
-  { label: 'press', detail: 'キー入力', apply: 'press: Enter' },
-  { label: 'check', detail: 'チェックを入れる', apply: 'check: { role: checkbox, name:  }' },
-  { label: 'uncheck', detail: 'チェックを外す', apply: 'uncheck: { role: checkbox, name:  }' },
-  { label: 'hover', detail: 'ホバー', apply: 'hover: ' },
-  { label: 'expect', detail: '決定論的な検証', apply: 'expect: { role: heading, name:  }' },
-  { label: 'wait', detail: '出現を待つ', apply: 'wait: { text:  }' },
-  { label: 'screenshot', detail: 'スクリーンショット', apply: 'screenshot: ' },
-  { label: 'scroll', detail: 'スクロール', apply: 'scroll: ' },
+const STEP_COMPLETIONS: { label: string; detailKey: MessageKey; apply: string }[] = [
+  { label: 'open', detailKey: 'yaml.comp.open', apply: 'open: /' },
+  { label: 'act', detailKey: 'yaml.comp.act', apply: 'act: ' },
+  { label: 'assert', detailKey: 'yaml.comp.assert', apply: 'assert: ' },
+  { label: 'click', detailKey: 'yaml.comp.click', apply: 'click: { role: button, name:  }' },
+  { label: 'fill', detailKey: 'yaml.comp.fill', apply: 'fill: { label: , value: "" }' },
+  { label: 'select', detailKey: 'yaml.comp.select', apply: 'select: { label: , option:  }' },
+  { label: 'press', detailKey: 'yaml.comp.press', apply: 'press: Enter' },
+  { label: 'check', detailKey: 'yaml.comp.check', apply: 'check: { role: checkbox, name:  }' },
+  { label: 'uncheck', detailKey: 'yaml.comp.uncheck', apply: 'uncheck: { role: checkbox, name:  }' },
+  { label: 'hover', detailKey: 'yaml.comp.hover', apply: 'hover: ' },
+  { label: 'expect', detailKey: 'yaml.comp.expect', apply: 'expect: { role: heading, name:  }' },
+  { label: 'wait', detailKey: 'yaml.comp.wait', apply: 'wait: { text:  }' },
+  { label: 'screenshot', detailKey: 'yaml.comp.screenshot', apply: 'screenshot: ' },
+  { label: 'scroll', detailKey: 'yaml.comp.scroll', apply: 'scroll: ' },
 ];
 const LOCATOR_KEYS = ['role', 'name', 'label', 'placeholder', 'text', 'testId', 'alt', 'title', 'css', 'exact', 'nth', 'within', 'value', 'option', 'key', 'url', 'hasText', 'contains', 'count', 'hidden', 'visible', 'enabled', 'checked'];
 const ROLES = ['button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'heading', 'tab', 'menuitem', 'dialog', 'row', 'cell', 'listitem', 'status', 'alert', 'navigation', 'region', 'searchbox', 'switch', 'option', 'img'];
@@ -109,7 +110,10 @@ function dslComplete(ctx: CompletionContext): CompletionResult | null {
   const before = line.text.slice(0, ctx.pos - line.from);
   const stepStart = before.match(/^\s*-\s+(\w*)$/);
   if (stepStart) {
-    return { from: ctx.pos - stepStart[1].length, options: STEP_COMPLETIONS.map((c) => ({ ...c, type: 'keyword' })) };
+    return {
+      from: ctx.pos - stepStart[1].length,
+      options: STEP_COMPLETIONS.map((c) => ({ label: c.label, detail: tr(c.detailKey), apply: c.apply, type: 'keyword' })),
+    };
   }
   const role = before.match(/role:\s*(\w*)$/);
   if (role) return { from: ctx.pos - role[1].length, options: ROLES.map((r) => ({ label: r, type: 'enum' })) };

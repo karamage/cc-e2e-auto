@@ -1,18 +1,51 @@
 // 画面から呼ぶ操作。API 呼び出し・ストア更新・トースト表示をまとめる。
 import { api } from './api';
+import { applyDocumentLang, LANGUAGES, readStoredLangPref, resolveLang, t, writeStoredLangPref } from './i18n';
 import { closeTab, confirmDialog, getState, openTab, promptDialog, setState, toast, upsertJob, type LiveRun } from './store';
-import type { Job, RunEvent, WsEvent } from './types';
+import type { Job, LangPref, RunEvent, WsEvent } from './types';
 
 /** このセッションで自分が始めたジョブ（完了時に差分を開く対象） */
 const myJobs = new Set<string>();
 
 export async function boot() {
   const info = await api.state();
-  setState({ info });
+  const storedPref = readStoredLangPref();
+  // サーバーに保存された設定があればそれを優先。auto のときはブラウザ設定があれば同期、無ければサーバー判定に従う。
+  let langPref: LangPref = info.lang_pref ?? storedPref;
+  let lang = info.lang_pref ? info.lang : storedPref !== 'auto' ? resolveLang(storedPref) : info.lang;
+  if (!info.lang_pref && storedPref !== 'auto' && lang !== info.lang) {
+    const saved = await api.savePreferences(storedPref).catch(() => null);
+    if (saved) lang = saved.lang;
+  } else if (info.lang_pref) {
+    writeStoredLangPref(info.lang_pref);
+    langPref = info.lang_pref;
+  }
+  applyDocumentLang(lang);
+  setState({ info, lang, langPref });
   const jobs = await api.jobs().catch(() => []);
   setState({ jobs });
   if (info.active) await selectRepo(info.active, false);
   connectWs();
+}
+
+export async function setLanguage(pref: LangPref, notify = false) {
+  writeStoredLangPref(pref);
+  const optimistic = resolveLang(pref);
+  applyDocumentLang(optimistic);
+  setState({ langPref: pref, lang: optimistic });
+  try {
+    const res = await api.savePreferences(pref);
+    const resolvedPref: LangPref = res.lang_pref ?? 'auto';
+    applyDocumentLang(res.lang);
+    setState({ langPref: resolvedPref, lang: res.lang });
+    await refreshWorkspace();
+    if (notify) {
+      const label = LANGUAGES.find((l) => l.code === res.lang)?.label ?? res.lang;
+      toast(t('lang.switched', { lang: label }), 'info');
+    }
+  } catch (e) {
+    toast(String((e as Error).message), 'error');
+  }
 }
 
 export async function refreshInfo() {
@@ -49,10 +82,10 @@ export async function registerRepo(body: { path?: string; pick_dialog?: boolean;
       setState({ aiJob: r.analyze_job, aiPanel: true });
     }
     await selectRepo(r.path, false);
-    toast(r.analyze_job ? 'リポジトリを登録しました。AI が解析を始めています' : 'リポジトリを開きました', 'success');
+    toast(r.analyze_job ? t('action.repoRegisteredAnalyzing') : t('action.repoOpened'), 'success');
   } catch (e) {
     const msg = String((e as Error).message);
-    if (msg !== 'キャンセルされました') toast(msg, 'error');
+    if (msg !== 'キャンセルされました' && msg !== 'Cancelled') toast(msg, 'error');
   }
 }
 
@@ -138,7 +171,7 @@ export async function applyDiff() {
       await refreshWorkspace();
     }
     setState({ diff: null });
-    toast('変更を適用しました', 'success');
+    toast(t('action.changesApplied'), 'success');
   } catch (e) {
     toast(String((e as Error).message), 'error');
   }
@@ -146,25 +179,30 @@ export async function applyDiff() {
 
 function onJobFinished(job: Job) {
   const mine = myJobs.has(job.id);
-  if (job.status === 'failed' && mine) toast(`${job.title}: ${job.error ?? '失敗しました'}`, 'error');
+  if (job.status === 'failed' && mine) {
+    toast(t('action.jobFailed', { title: job.title, error: job.error ?? t('action.failedFallback') }), 'error');
+  }
   if (job.status !== 'succeeded') return;
   const r = job.result ?? {};
   switch (job.kind) {
     case 'analyze':
       refreshWorkspace();
-      if (mine) toast('解析が終わりました。カバレッジからテストを作れます', 'success');
+      if (mine) toast(t('action.analyzeDone'), 'success');
       if (mine) setState({ activity: 'coverage', sidebar: true });
       break;
     case 'generate':
       if (mine && r.plan) {
         setState({
           diff: {
-            title: `新しいフロー: ${r.flow.id}`,
+            title: t('action.newFlowTitle', { id: r.flow.id }),
             summary: r.flow.summary,
             flowId: r.flow.id,
             before: '',
             after: r.flow.yaml,
-            notes: [...(r.flow.assumptions ?? []).map((a: string) => `前提: ${a}`), ...(r.review?.findings ?? []).map((f: any) => `レビュー[${f.severity}] ${f.title}`)],
+            notes: [
+              ...(r.flow.assumptions ?? []).map((a: string) => t('action.assumptionPrefix', { text: a })),
+              ...(r.review?.findings ?? []).map((f: any) => t('action.reviewFindingPrefix', { severity: f.severity, title: f.title })),
+            ],
             plan: r.plan,
             openAfter: r.flow.id,
           },
@@ -172,7 +210,17 @@ function onJobFinished(job: Job) {
       }
       break;
     case 'edit':
-      if (mine) setState({ diff: { title: `AI 編集: ${r.flow.id}`, summary: r.flow.summary, flowId: r.flow.id, before: r.base_text ?? currentText(r.flow.id), after: r.flow.yaml } });
+      if (mine) {
+        setState({
+          diff: {
+            title: t('action.aiEditTitle', { id: r.flow.id }),
+            summary: r.flow.summary,
+            flowId: r.flow.id,
+            before: r.base_text ?? currentText(r.flow.id),
+            after: r.flow.yaml,
+          },
+        });
+      }
       break;
     case 'review':
       // レビュー結果は AI パネルに出す。修正版がある場合は差分ボタンから開く
@@ -182,7 +230,7 @@ function onJobFinished(job: Job) {
       refreshWorkspace();
       break;
     case 'setup':
-      if (mine) toast('ランタイムを導入しました', 'success');
+      if (mine) toast(t('action.runtimeInstalled'), 'success');
       break;
   }
 }
@@ -214,8 +262,8 @@ function onRunEvent(ev: RunEvent) {
   });
   if (ev.type === 'run_finished') {
     const live = getState().live[ev.run_id];
-    const label = ev.status === 'passed' ? '成功' : ev.status === 'failed' ? '失敗' : ev.status;
-    toast(`${live?.flowId ?? ''} の実行: ${label}`, ev.status === 'passed' ? 'success' : ev.status === 'failed' ? 'error' : 'info');
+    const label = ev.status === 'passed' ? t('status.passed') : ev.status === 'failed' ? t('status.failed') : ev.status;
+    toast(t('action.runFinished', { flowId: live?.flowId ?? '', status: label }), ev.status === 'passed' ? 'success' : ev.status === 'failed' ? 'error' : 'info');
   }
 }
 
@@ -244,6 +292,13 @@ export function connectWs() {
       case 'repos_changed':
         refreshInfo();
         break;
+      case 'preferences_changed': {
+        const pref: LangPref = ev.payload.lang_pref ?? 'auto';
+        writeStoredLangPref(pref);
+        applyDocumentLang(ev.payload.lang);
+        setState({ lang: ev.payload.lang, langPref: pref });
+        break;
+      }
     }
   };
   ws.onclose = () => setTimeout(connectWs, 1500);
@@ -255,9 +310,9 @@ export async function deleteFlow(flowId: string, ask = true) {
   if (!s.repo) return;
   const title = s.ws?.flows.find((f) => f.id === flowId)?.flow?.title ?? flowId;
   if (ask && !(await confirmDialog({
-    title: `「${title}」を削除しますか？`,
-    body: `.cc-e2e/flows/${flowId}.yaml と記録（キャッシュ）を消します。直後の「元に戻す」か、設定 › スナップショットから戻せます。`,
-    confirmLabel: '削除',
+    title: t('action.deleteFlowTitle', { title }),
+    body: t('action.deleteFlowBody', { id: flowId }),
+    confirmLabel: t('common.delete'),
     danger: true,
   }))) return;
   try {
@@ -270,12 +325,12 @@ export async function deleteFlow(flowId: string, ask = true) {
       return { drafts };
     });
     await refreshWorkspace();
-    toast(`「${title}」を削除しました`, 'info', {
-      label: '元に戻す',
+    toast(t('action.deletedFlow', { title }), 'info', {
+      label: t('common.undo'),
       run: async () => {
         await api.rollback(repo, snap.id);
         await refreshWorkspace();
-        toast(`「${title}」を戻しました`, 'success');
+        toast(t('action.restoredFlow', { title }), 'success');
       },
     });
   } catch (e) {
@@ -289,12 +344,12 @@ export async function renameFlow(flowId: string) {
   if (!s.repo) return;
   const ids = new Set(s.ws?.flows.map((f) => f.id));
   const next = await promptDialog({
-    title: 'フロー ID を変更',
-    body: 'ファイル名（.cc-e2e/flows/<ID>.yaml）が変わります。記録（キャッシュ）も引き継ぎます。',
-    confirmLabel: '変更',
+    title: t('action.renameTitle'),
+    body: t('action.renameBody'),
+    confirmLabel: t('action.renameConfirm'),
     input: flowId,
-    inputHint: '英小文字・数字・ハイフン',
-    validate: (v) => (!/^[a-z0-9][a-z0-9-]*$/.test(v) ? '英小文字・数字・ハイフンで、先頭は英数字にしてください' : v !== flowId && ids.has(v) ? `${v} は既にあります` : null),
+    inputHint: t('action.renameHint'),
+    validate: (v) => (!/^[a-z0-9][a-z0-9-]*$/.test(v) ? t('action.renameInvalid') : v !== flowId && ids.has(v) ? t('action.renameExists', { id: v }) : null),
   });
   if (!next || next === flowId) return;
   try {
@@ -304,7 +359,7 @@ export async function renameFlow(flowId: string) {
     closeTab(`flow:${flowId}`);
     await refreshWorkspace();
     if (wasOpen) openTab('flow', next, getState().ws?.flows.find((f) => f.id === next)?.flow?.title ?? next);
-    toast(`${flowId} → ${next} に変更しました`, 'success');
+    toast(t('action.renamedFlow', { from: flowId, to: next }), 'success');
   } catch (e) {
     toast(String((e as Error).message), 'error');
   }

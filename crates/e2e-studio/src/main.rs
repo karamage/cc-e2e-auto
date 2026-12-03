@@ -16,6 +16,7 @@ mod state;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use e2e_core::flow::parse_flow;
+use e2e_core::i18n::{Lang, apply_lang_pref, is_ja, set_lang};
 use e2e_core::lint::Severity;
 use e2e_core::report::{RunEvent, RunStatus, StepSource, StepStatus};
 use e2e_core::workspace::{effective_start, flow_rel_path, list_flow_ids, load_cache, load_workspace};
@@ -31,17 +32,20 @@ use tokio::net::TcpListener;
 pub static IS_DESKTOP: AtomicBool = AtomicBool::new(false);
 
 #[derive(Parser)]
-#[command(name = "cc-e2e-studio", version, about = "AI で E2E テストを作成・レビュー・実行する IDE（自然言語 × 決定論のハイブリッド）")]
+#[command(name = "cc-e2e-studio", version, about = "Local-first AI-native IDE for E2E testing (hybrid natural language + deterministic replay)")]
 struct Cli {
+    /// Display & AI output language (auto / en / ja; overrides CC_E2E_LANG and saved preference)
+    #[arg(long, global = true, value_name = "LANG")]
+    lang: Option<String>,
     #[command(subcommand)]
     command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// デスクトップアプリを起動（既定）
+    /// Launch the desktop app (default)
     Desktop { path: Option<PathBuf> },
-    /// ローカル Web スタジオを起動
+    /// Start the local web studio
     Studio {
         path: Option<PathBuf>,
         #[arg(long, default_value_t = 4180)]
@@ -49,61 +53,81 @@ enum Commands {
         #[arg(long)]
         open: bool,
     },
-    /// フローを実行する（失敗があれば終了コード 1）
+    /// Run flows (exits with code 1 on failure)
     Run {
         path: Option<PathBuf>,
-        /// 実行するフロー ID（省略時はすべて）
+        /// Flow IDs to run (all flows if omitted)
         #[arg(long = "flow", short = 'f')]
         flows: Vec<String>,
-        /// キャッシュ欠落・不一致を失敗にし、AI に引き継がない（CI 用）
+        /// Fail on cache miss/mismatch without handing off to AI (for CI)
         #[arg(long)]
         strict: bool,
-        /// AI を一切呼ばない（act の記録欠落・自然言語 assert は失敗）
+        /// Never call AI (fail on uncached act or natural-language assert)
         #[arg(long)]
         no_ai: bool,
-        /// ブラウザを表示する
+        /// Show browser window
         #[arg(long)]
         headed: bool,
-        /// 既に起動しているアプリの URL（省略時は config の baseURL か起動コマンド）
+        /// URL of an already running app (overrides config baseURL / start command)
         #[arg(long)]
         base_url: Option<String>,
-        /// 結果を JSON で出力
+        /// Output JSON report
         #[arg(long)]
         json: bool,
-        /// 確認済みの記録をキャッシュに書かない
+        /// Do not write verified recordings to cache
         #[arg(long)]
         no_write_cache: bool,
     },
-    /// フローを静的診断する（エラーがあれば終了コード 2）
+    /// Lint flows statically (exits with code 2 on errors)
     Check {
         path: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
-    /// フローを Playwright spec にエクスポートする
+    /// Export flows to Playwright specs
     Export {
         path: Option<PathBuf>,
         #[arg(long = "flow", short = 'f')]
         flows: Vec<String>,
-        /// `.cc-e2e/export/` に書き込む（省略時は標準出力）
+        /// Write to `.cc-e2e/export/` (stdout if omitted)
         #[arg(long)]
         write: bool,
     },
-    /// AI でリポジトリを解析し `.cc-e2e/profile.json` を作る
+    /// Analyze repository with AI and write `.cc-e2e/profile.json`
     Analyze {
         path: Option<PathBuf>,
         #[arg(long)]
         model: Option<String>,
     },
-    /// リポジトリを静的スキャンする（AI 不使用）
+    /// Statically scan repository (no AI)
     Scan {
         path: Option<PathBuf>,
     },
-    /// Playwright ランタイムを導入する
+    /// Install Playwright runtime
     Setup {
         #[arg(long)]
         chromium: bool,
     },
+}
+
+fn init_language(cli_lang: Option<&str>) {
+    if let Some(raw) = cli_lang {
+        if raw.trim().eq_ignore_ascii_case("auto") {
+            apply_lang_pref(None);
+            return;
+        }
+        if let Some(l) = Lang::parse(raw) {
+            set_lang(l);
+            return;
+        }
+    }
+    if let Ok(env_lang) = std::env::var("CC_E2E_LANG")
+        && let Some(l) = Lang::parse(&env_lang) {
+            set_lang(l);
+            return;
+        }
+    let prefs = state::load_preferences();
+    apply_lang_pref(prefs.lang);
 }
 
 fn main() -> Result<()> {
@@ -112,6 +136,7 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    init_language(cli.lang.as_deref());
     match cli.command {
         None => run_desktop(None),
         Some(Commands::Desktop { path }) => run_desktop(path),
@@ -186,24 +211,44 @@ async fn run_studio(path: Option<PathBuf>, port: u16, open: bool) -> Result<()> 
 
 #[allow(clippy::too_many_arguments)]
 async fn cli_run(repo: PathBuf, flows: Vec<String>, strict: bool, no_ai: bool, headed: bool, base_url: Option<String>, json_out: bool, write_cache: bool) -> Result<i32> {
+    let ja = is_ja();
     let ws = load_workspace(&repo);
     let ids = if flows.is_empty() { list_flow_ids(&repo) } else { flows };
     if ids.is_empty() {
-        bail!("{} にフローがありません（.cc-e2e/flows/*.yaml）", repo.display());
+        if ja {
+            bail!("{} にフローがありません（.cc-e2e/flows/*.yaml）", repo.display());
+        } else {
+            bail!("No flows found in {} (.cc-e2e/flows/*.yaml)", repo.display());
+        }
     }
     let mut server: Option<AppServer> = None;
     let base = match base_url.or(ws.config.base_url.clone()) {
         Some(u) => u.trim_end_matches('/').to_string(),
         None => {
-            let start = effective_start(&ws).ok_or_else(|| anyhow::anyhow!("baseURL も起動コマンドも未設定です（--base-url か .cc-e2e/config.json の start を指定してください）"))?;
-            eprintln!("▶ アプリを起動: {}", start.command);
+            let start = effective_start(&ws).ok_or_else(|| {
+                if ja {
+                    anyhow::anyhow!("baseURL も起動コマンドも未設定です（--base-url か .cc-e2e/config.json の start を指定してください）")
+                } else {
+                    anyhow::anyhow!("Neither baseURL nor start command is configured (pass --base-url or set `start` in .cc-e2e/config.json)")
+                }
+            })?;
+            if ja {
+                eprintln!("▶ アプリを起動: {}", start.command);
+            } else {
+                eprintln!("▶ Starting app: {}", start.command);
+            }
             let s = AppServer::start(&repo, &start, Duration::from_secs(180)).await?;
             let u = s.base_url.clone();
             server = Some(s);
             u
         }
     };
-    eprintln!("▶ baseURL: {base}{}", if strict { "（strict: モデル無しで再生）" } else { "" });
+    let strict_suffix = if strict {
+        if ja { "（strict: モデル無しで再生）" } else { " (strict: model-free replay)" }
+    } else {
+        ""
+    };
+    eprintln!("▶ baseURL: {base}{strict_suffix}");
     let mut reports = Vec::new();
     let mut failed = 0;
     for id in &ids {
@@ -211,7 +256,12 @@ async fn cli_run(repo: PathBuf, flows: Vec<String>, strict: bool, no_ai: bool, h
         let flow = match parse_flow(id, &text) {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("✗ {id}: パースエラー（行 {}）{}", e.line.map(|l| l.to_string()).unwrap_or("-".into()), e.message);
+                let line = e.line.map(|l| l.to_string()).unwrap_or("-".into());
+                if ja {
+                    eprintln!("✗ {id}: パースエラー（行 {line}）{}", e.message);
+                } else {
+                    eprintln!("✗ {id}: parse error (line {line}): {}", e.message);
+                }
                 failed += 1;
                 continue;
             }
@@ -296,13 +346,16 @@ async fn cli_run(repo: PathBuf, flows: Vec<String>, strict: bool, no_ai: bool, h
     }
     if json_out {
         println!("{}", serde_json::to_string_pretty(&reports)?);
-    } else {
+    } else if ja {
         eprintln!("\n{} / {} フロー成功", ids.len() - failed, ids.len());
+    } else {
+        eprintln!("\n{} / {} flows passed", ids.len() - failed, ids.len());
     }
     Ok(if failed > 0 { 1 } else { 0 })
 }
 
 fn cli_check(repo: PathBuf, json_out: bool) -> Result<()> {
+    let ja = is_ja();
     let ws = load_workspace(&repo);
     let mut has_error = false;
     if json_out {
@@ -312,16 +365,27 @@ fn cli_check(repo: PathBuf, json_out: bool) -> Result<()> {
         if let Some(e) = &f.parse_error {
             has_error = true;
             if !json_out {
-                println!("✗ {} — パースエラー（行 {}）: {}", f.rel_path, e.line.map(|l| l.to_string()).unwrap_or("-".into()), e.message);
+                let line = e.line.map(|l| l.to_string()).unwrap_or("-".into());
+                if ja {
+                    println!("✗ {} — パースエラー（行 {line}）: {}", f.rel_path, e.message);
+                } else {
+                    println!("✗ {} — parse error (line {line}): {}", f.rel_path, e.message);
+                }
             }
             continue;
         }
         let Some(h) = &f.health else { continue };
-        if h.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        let err = h.diagnostics.iter().any(|d| d.severity == Severity::Error);
+        if err {
             has_error = true;
         }
         if !json_out {
-            println!("{} {} — 決定論性 {}% / act {}（記録済み {}）/ assert {}", if h.diagnostics.iter().any(|d| d.severity == Severity::Error) { "✗" } else { "✓" }, f.rel_path, h.determinism, h.act_steps, h.act_cached, h.assert_steps);
+            let mark = if err { "✗" } else { "✓" };
+            if ja {
+                println!("{mark} {} — 決定論性 {}% / act {}（記録済み {}）/ assert {}", f.rel_path, h.determinism, h.act_steps, h.act_cached, h.assert_steps);
+            } else {
+                println!("{mark} {} — determinism {}% / act {} (cached {}) / assert {}", f.rel_path, h.determinism, h.act_steps, h.act_cached, h.assert_steps);
+            }
             for d in &h.diagnostics {
                 println!("   [{:?}] {}{} {}", d.severity, d.code, d.line.map(|l| format!(" L{l}")).unwrap_or_default(), d.message);
             }
@@ -334,6 +398,7 @@ fn cli_check(repo: PathBuf, json_out: bool) -> Result<()> {
 }
 
 fn cli_export(repo: PathBuf, flows: Vec<String>, write: bool) -> Result<()> {
+    let ja = is_ja();
     let ids = if flows.is_empty() { list_flow_ids(&repo) } else { flows };
     for id in ids {
         let text = std::fs::read_to_string(repo.join(flow_rel_path(&id)))?;
@@ -345,7 +410,11 @@ fn cli_export(repo: PathBuf, flows: Vec<String>, write: bool) -> Result<()> {
         if write {
             let rel = e2e_core::workspace::export_rel_path(&id);
             e2e_core::sandbox::write_file(&repo, &rel, &r.code)?;
-            eprintln!("✓ {rel}（決定論化 {}%）", r.coverage);
+            if ja {
+                eprintln!("✓ {rel}（決定論化 {}%）", r.coverage);
+            } else {
+                eprintln!("✓ {rel} (deterministic {}%)", r.coverage);
+            }
         } else {
             println!("{}", r.code);
         }
@@ -354,12 +423,21 @@ fn cli_export(repo: PathBuf, flows: Vec<String>, write: bool) -> Result<()> {
 }
 
 async fn cli_analyze(repo: PathBuf, model: Option<String>) -> Result<()> {
+    let ja = is_ja();
     let scan = e2e_core::scan::scan_repo(&repo);
-    eprintln!("▶ 静的スキャン: {} ファイル / {:?} / ルート {} 件", scan.file_count, scan.frameworks, scan.routes.len());
+    if ja {
+        eprintln!("▶ 静的スキャン: {} ファイル / {:?} / ルート {} 件", scan.file_count, scan.frameworks, scan.routes.len());
+    } else {
+        eprintln!("▶ Static scan: {} files / {:?} / {} routes", scan.file_count, scan.frameworks, scan.routes.len());
+    }
     let progress: e2e_runtime::ai::ProgressFn = Arc::new(|p| eprintln!("   · {}", p.text.lines().next().unwrap_or("")));
     let (profile, resp) = e2e_runtime::ai::analyze_repo(&repo, &scan, model, &progress).await?;
     e2e_core::sandbox::write_file(&repo, e2e_core::workspace::PROFILE_REL, &format!("{}\n", serde_json::to_string_pretty(&profile)?))?;
-    eprintln!("✓ .cc-e2e/profile.json（画面 {} / ジャーニー {}）${:.3}", profile.screens.len(), profile.journeys.len(), resp.cost_usd.unwrap_or(0.0));
+    if ja {
+        eprintln!("✓ .cc-e2e/profile.json（画面 {} / ジャーニー {}）${:.3}", profile.screens.len(), profile.journeys.len(), resp.cost_usd.unwrap_or(0.0));
+    } else {
+        eprintln!("✓ .cc-e2e/profile.json ({} screens / {} journeys) ${:.3}", profile.screens.len(), profile.journeys.len(), resp.cost_usd.unwrap_or(0.0));
+    }
     Ok(())
 }
 
@@ -367,7 +445,7 @@ async fn cli_analyze(repo: PathBuf, model: Option<String>) -> Result<()> {
 async fn shutdown_signal() {
     #[cfg(unix)]
     {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM を購読できません");
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("failed to listen for SIGTERM");
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = term.recv() => {}

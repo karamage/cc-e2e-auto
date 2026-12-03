@@ -5,6 +5,7 @@
 
 use crate::home::runtime_dir;
 use anyhow::{Context, Result, bail};
+use e2e_core::i18n::{is_ja, tr};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio::process::Command;
@@ -72,11 +73,11 @@ pub async fn runtime_status() -> RuntimeStatus {
     let chrome = chrome_available();
     let ready = node.is_some() && pv.is_some() && (chromium || chrome);
     let hint = if node.is_none() {
-        Some("Node.js が見つかりません。Node 18 以上をインストールしてください".into())
+        Some(tr("Node.js が見つかりません。Node 18 以上をインストールしてください", "Node.js not found. Please install Node 18 or later").into())
     } else if pv.is_none() {
-        Some("Playwright ランタイムが未導入です。「ランタイムを準備」を実行してください".into())
+        Some(tr("Playwright ランタイムが未導入です。「ランタイムを準備」を実行してください", "Playwright runtime is not installed. Run \"Install Playwright\"").into())
     } else if !(chromium || chrome) {
-        Some("ブラウザがありません。「Chromium を導入」を実行するか Google Chrome を入れてください".into())
+        Some(tr("ブラウザがありません。「Chromium を導入」を実行するか Google Chrome を入れてください", "No browser found. Run \"Install Chromium\" or install Google Chrome").into())
     } else {
         None
     };
@@ -111,11 +112,15 @@ pub async fn install_runtime(with_chromium: bool) -> Result<String> {
             .current_dir(&dir)
             .output()
             .await
-            .context("npm を起動できません")?;
+            .with_context(|| tr("npm を起動できません", "Failed to start `npm`"))?;
         log.push_str(&String::from_utf8_lossy(&out.stdout));
         log.push_str(&String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
-            bail!("npm install に失敗しました:\n{log}");
+            if is_ja() {
+                bail!("npm install に失敗しました:\n{log}");
+            } else {
+                bail!("npm install failed:\n{log}");
+            }
         }
     }
     if with_chromium {
@@ -124,11 +129,15 @@ pub async fn install_runtime(with_chromium: bool) -> Result<String> {
             .current_dir(&dir)
             .output()
             .await
-            .context("playwright install を起動できません")?;
+            .with_context(|| tr("playwright install を起動できません", "Failed to start `playwright install`"))?;
         log.push_str(&String::from_utf8_lossy(&out.stdout));
         log.push_str(&String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
-            bail!("Chromium の導入に失敗しました:\n{log}");
+            if is_ja() {
+                bail!("Chromium の導入に失敗しました:\n{log}");
+            } else {
+                bail!("Failed to install Chromium:\n{log}");
+            }
         }
     }
     Ok(log)
@@ -144,7 +153,10 @@ pub fn ensure_driver_script() -> Result<PathBuf> {
         std::fs::write(&path, DRIVER_JS)?;
     }
     if playwright_pkg_version().is_none() {
-        bail!("Playwright ランタイムが未導入です（`cc-e2e-studio setup` か UI の「ランタイムを準備」を実行してください）");
+        bail!("{}", tr(
+            "Playwright ランタイムが未導入です（`cc-e2e-studio setup` か UI の「ランタイムを準備」を実行してください）",
+            "Playwright runtime is not installed (run `cc-e2e-studio setup` or click \"Install Playwright\" in Settings)"
+        ));
     }
     Ok(path)
 }

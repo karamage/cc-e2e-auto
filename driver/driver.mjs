@@ -10,11 +10,14 @@ import { createInterface } from 'node:readline';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+const IS_JA = (process.env.CC_E2E_LANG || '').toLowerCase().startsWith('ja');
+const tr = (ja, en) => (IS_JA ? ja : en);
+
 let pw;
 try {
   pw = await import('playwright');
 } catch (e) {
-  process.stdout.write(JSON.stringify({ event: 'fatal', message: `playwright を読み込めません: ${e.message}` }) + '\n');
+  process.stdout.write(JSON.stringify({ event: 'fatal', message: tr(`playwright を読み込めません: ${e.message}`, `Failed to load playwright: ${e.message}`) }) + '\n');
   process.exit(3);
 }
 
@@ -62,7 +65,7 @@ function candidates(root, loc) {
       root.getByRole('link', { name: n }),
       root.getByText(n),
     ];
-  } else throw new DriverError('bad_locator', '要素の指定が空です');
+  } else throw new DriverError('bad_locator', tr('要素の指定が空です', 'Locator is empty'));
 
   const pick = (l) => {
     if (loc.nth === undefined || loc.nth === null) return l;
@@ -112,7 +115,7 @@ async function resolve(loc, timeout, { visibleOnly = true } = {}) {
     if (Date.now() >= deadline) break;
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new DriverError('not_found', `要素が見つかりません: ${describe(loc)}（${timeout}ms 待機）`);
+  throw new DriverError('not_found', tr(`要素が見つかりません: ${describe(loc)}（${timeout}ms 待機）`, `Element not found: ${describe(loc)} (waited ${timeout}ms)`));
 }
 
 function toUrl(u) {
@@ -153,11 +156,11 @@ async function check(e, timeout) {
 async function checkOnce(e) {
   if (e.url !== undefined) {
     const actual = page.url();
-    if (!urlMatches(e.url, actual)) return { ok: false, detail: `URL が一致しません: 期待 ${e.url} / 実際 ${actual}` };
+    if (!urlMatches(e.url, actual)) return { ok: false, detail: tr(`URL が一致しません: 期待 ${e.url} / 実際 ${actual}`, `URL mismatch: expected ${e.url} / actual ${actual}`) };
   }
   if (e.titleIs !== undefined) {
     const t = await page.title();
-    if (norm(t) !== norm(e.titleIs)) return { ok: false, detail: `タイトルが一致しません: 期待 "${e.titleIs}" / 実際 "${t}"` };
+    if (norm(t) !== norm(e.titleIs)) return { ok: false, detail: tr(`タイトルが一致しません: 期待 "${e.titleIs}" / 実際 "${t}"`, `Title mismatch: expected "${e.titleIs}" / actual "${t}"`) };
   }
   const hasLocator = ['role', 'label', 'placeholder', 'text', 'testId', 'alt', 'title', 'css', 'target'].some((k) => e[k] !== undefined) && !(e.titleIs !== undefined && Object.keys(e).length === 1);
   if (!hasLocator) return { ok: true };
@@ -173,7 +176,7 @@ async function checkOnce(e) {
       n = await c.count();
       if (n > 0) break;
     }
-    return n === e.count ? { ok: true } : { ok: false, detail: `${describe(locFields)} の件数: 期待 ${e.count} / 実際 ${n}` };
+    return n === e.count ? { ok: true } : { ok: false, detail: tr(`${describe(locFields)} の件数: 期待 ${e.count} / 実際 ${n}`, `Count for ${describe(locFields)}: expected ${e.count} / actual ${n}`) };
   }
   // 見えている最初の要素を探す
   let el = null;
@@ -189,27 +192,27 @@ async function checkOnce(e) {
     }
     if (el) break;
   }
-  if (wantHidden) return el ? { ok: false, detail: `${describe(locFields)} が表示されたままです` } : { ok: true };
-  if (!el) return { ok: false, detail: `${describe(locFields)} が表示されていません` };
+  if (wantHidden) return el ? { ok: false, detail: tr(`${describe(locFields)} が表示されたままです`, `${describe(locFields)} is still visible`) } : { ok: true };
+  if (!el) return { ok: false, detail: tr(`${describe(locFields)} が表示されていません`, `${describe(locFields)} is not visible`) };
   if (e.hasText !== undefined) {
     const t = norm(await el.innerText());
-    if (t !== norm(e.hasText)) return { ok: false, detail: `${describe(locFields)} のテキスト: 期待 "${e.hasText}" / 実際 "${t.slice(0, 200)}"` };
+    if (t !== norm(e.hasText)) return { ok: false, detail: tr(`${describe(locFields)} のテキスト: 期待 "${e.hasText}" / 実際 "${t.slice(0, 200)}"`, `Text of ${describe(locFields)}: expected "${e.hasText}" / actual "${t.slice(0, 200)}"`) };
   }
   if (e.contains !== undefined) {
     const t = norm(await el.innerText());
-    if (!t.includes(norm(e.contains))) return { ok: false, detail: `${describe(locFields)} に "${e.contains}" が含まれません（実際 "${t.slice(0, 200)}"）` };
+    if (!t.includes(norm(e.contains))) return { ok: false, detail: tr(`${describe(locFields)} に "${e.contains}" が含まれません（実際 "${t.slice(0, 200)}"）`, `${describe(locFields)} does not contain "${e.contains}" (actual "${t.slice(0, 200)}")`) };
   }
   if (e.value !== undefined) {
     const v = await el.inputValue();
-    if (v !== e.value) return { ok: false, detail: `${describe(locFields)} の値: 期待 "${e.value}" / 実際 "${v}"` };
+    if (v !== e.value) return { ok: false, detail: tr(`${describe(locFields)} の値: 期待 "${e.value}" / 実際 "${v}"`, `Value of ${describe(locFields)}: expected "${e.value}" / actual "${v}"`) };
   }
   if (e.enabled !== undefined) {
     const en = await el.isEnabled();
-    if (en !== e.enabled) return { ok: false, detail: `${describe(locFields)} が${e.enabled ? '無効' : '有効'}です` };
+    if (en !== e.enabled) return { ok: false, detail: tr(`${describe(locFields)} が${e.enabled ? '無効' : '有効'}です`, `${describe(locFields)} is ${e.enabled ? 'disabled' : 'enabled'}`) };
   }
   if (e.checked !== undefined) {
     const c = await el.isChecked();
-    if (c !== e.checked) return { ok: false, detail: `${describe(locFields)} が${e.checked ? '未チェック' : 'チェック済み'}です` };
+    if (c !== e.checked) return { ok: false, detail: tr(`${describe(locFields)} が${e.checked ? '未チェック' : 'チェック済み'}です`, `${describe(locFields)} is ${e.checked ? 'unchecked' : 'checked'}`) };
   }
   return { ok: true };
 }
@@ -266,7 +269,7 @@ async function perform(step, timeout) {
     case 'screenshot':
       break;
     default:
-      throw new DriverError('bad_step', `ドライバが扱えないステップです: ${step.kind}`);
+      throw new DriverError('bad_step', tr(`ドライバが扱えないステップです: ${step.kind}`, `Unsupported step kind: ${step.kind}`));
   }
   // 遷移や再描画が落ち着くのを短く待つ（networkidle は待たない: SSE などで終わらないため）
   await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
@@ -279,7 +282,7 @@ async function observe(params) {
   try {
     aria = await page.locator('body').ariaSnapshot({ timeout: 5000 });
   } catch (e) {
-    aria = `(aria snapshot 取得失敗: ${e.message})`;
+    aria = tr(`(aria snapshot 取得失敗: ${e.message})`, `(failed to capture aria snapshot: ${e.message})`);
   }
   if (params?.screenshot) {
     mkdirSync(dirname(params.screenshot), { recursive: true });
@@ -300,7 +303,11 @@ async function launch(p) {
     try {
       browser = await pw.chromium.launch({ ...opts, channel: 'chrome' });
     } catch {
-      throw new DriverError('browser_missing', `ブラウザを起動できません。\`npx playwright install chromium\` を実行するか Google Chrome を入れてください（${e.message.split('\n')[0]}）`);
+      const detail = e.message.split('\n')[0];
+      throw new DriverError('browser_missing', tr(
+        `ブラウザを起動できません。\`npx playwright install chromium\` を実行するか Google Chrome を入れてください（${detail}）`,
+        `Failed to launch browser. Run \`npx playwright install chromium\` or install Google Chrome (${detail})`,
+      ));
     }
   }
   context = await browser.newContext({

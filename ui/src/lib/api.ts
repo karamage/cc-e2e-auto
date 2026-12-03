@@ -23,6 +23,7 @@ export const api = {
   secrets: (repo: string) => get<{ name: string; stored: boolean; in_env: boolean; used_by: string[] }[]>(`/api/secrets?repo=${encodeURIComponent(repo)}`),
   saveSecrets: (repo: string, values: Record<string, string | null>) => post<{ ok: boolean }>('/api/secrets/save', { repo, values }),
   state: () => get<StateInfo>('/api/state'),
+  savePreferences: (lang: 'auto' | 'ja' | 'en') => post<{ lang: 'ja' | 'en'; lang_pref: 'ja' | 'en' | null }>('/api/preferences', { lang }),
   register: (body: { path?: string; pick_dialog?: boolean; analyze?: boolean }) => post<{ path: string; analyze_job: string | null }>('/api/repos/register', body),
   removeRepo: (path: string) => post('/api/repos/remove', { path }),
   activate: (path: string) => post('/api/repos/activate', { path }),

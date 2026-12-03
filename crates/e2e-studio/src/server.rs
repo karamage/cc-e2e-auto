@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use e2e_core::cache::FlowCache;
 use e2e_core::export::{ExportResult, export_playwright};
 use e2e_core::flow::{Step, parse_flow, slugify};
+use e2e_core::i18n::{Lang, is_ja, tr};
 use e2e_core::sandbox::{
     Snapshot, TransactionPlan, apply_plan, build_plan, list_snapshots, rollback, write_file,
 };
@@ -43,6 +44,7 @@ pub fn bad(msg: impl ToString) -> ApiError {
 pub fn build_router(state: Arc<StudioState>) -> Router {
     Router::new()
         .route("/api/state", get(api_state))
+        .route("/api/preferences", post(api_save_preferences))
         .route("/api/repos/register", post(api_register))
         .route("/api/repos/remove", post(api_remove_repo))
         .route("/api/repos/activate", post(api_activate))
@@ -94,8 +96,10 @@ pub async fn repo_of(st: &StudioState, repo: &str) -> Result<PathBuf, ApiError> 
     let repos = st.repos.read().await;
     if repos.iter().any(|r| r.path == repo) {
         Ok(PathBuf::from(repo))
-    } else {
+    } else if is_ja() {
         Err(bad(format!("登録されていないリポジトリです: {repo}")))
+    } else {
+        Err(bad(format!("Repository is not registered: {repo}")))
     }
 }
 
@@ -111,6 +115,8 @@ struct StateInfo {
     version: &'static str,
     home: String,
     desktop: bool,
+    lang: Lang,
+    lang_pref: Option<Lang>,
 }
 
 async fn api_state(State(st): State<Arc<StudioState>>) -> ApiResult<StateInfo> {
@@ -120,7 +126,33 @@ async fn api_state(State(st): State<Arc<StudioState>>) -> ApiResult<StateInfo> {
         version: env!("CARGO_PKG_VERSION"),
         home: e2e_runtime::home::home_dir().display().to_string(),
         desktop: crate::IS_DESKTOP.load(std::sync::atomic::Ordering::Relaxed),
+        lang: st.current_lang(),
+        lang_pref: *st.lang_pref.read().await,
     }))
+}
+
+#[derive(Deserialize)]
+struct PreferencesReq {
+    /// "ja", "en", "auto", or null (auto)
+    lang: Option<String>,
+}
+
+async fn api_save_preferences(State(st): State<Arc<StudioState>>, Json(req): Json<PreferencesReq>) -> ApiResult<Value> {
+    let pref = match req.lang.as_deref() {
+        None | Some("") | Some("auto") => None,
+        Some(raw) => match Lang::parse(raw) {
+            Some(l) => Some(l),
+            None => {
+                return Err(bad(if is_ja() {
+                    format!("未対応の言語です: {raw}")
+                } else {
+                    format!("Unsupported language: {raw}")
+                }));
+            }
+        },
+    };
+    let lang = st.set_lang_pref(pref).await;
+    Ok(Json(json!({ "lang": lang, "lang_pref": pref })))
 }
 
 #[derive(Deserialize)]
@@ -138,15 +170,16 @@ fn yes() -> bool {
 
 async fn api_register(State(st): State<Arc<StudioState>>, Json(req): Json<RegisterReq>) -> ApiResult<Value> {
     let target = if req.pick_dialog {
-        let picked = tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_title("E2E テストを作るリポジトリ（git clone したフォルダ）を選択").pick_folder())
+        let title = tr("E2E テストを作るリポジトリ（git clone したフォルダ）を選択", "Select a repository folder for E2E tests").to_string();
+        let picked = tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_title(title).pick_folder())
             .await
             .map_err(bad)?;
         match picked {
             Some(p) => p,
-            None => return Err(bad("キャンセルされました")),
+            None => return Err(bad(tr("キャンセルされました", "Cancelled"))),
         }
     } else {
-        PathBuf::from(req.path.ok_or_else(|| bad("path を指定してください"))?.trim())
+        PathBuf::from(req.path.ok_or_else(|| bad(tr("path を指定してください", "Please specify a path")))?.trim())
     };
     let expanded = if let Some(rest) = target.to_str().and_then(|s| s.strip_prefix("~/")) {
         dirs::home_dir().map(|h| h.join(rest)).unwrap_or(target)
@@ -208,7 +241,11 @@ async fn api_lint(State(st): State<Arc<StudioState>>, Json(req): Json<FlowTextRe
 
 fn valid_id(id: &str) -> Result<(), ApiError> {
     if id.is_empty() || slugify(id) != id {
-        return Err(bad(format!("フロー ID は英小文字・数字・ハイフンで書いてください: {id}")));
+        return Err(bad(if is_ja() {
+            format!("フロー ID は英小文字・数字・ハイフンで書いてください: {id}")
+        } else {
+            format!("Flow ID must contain only lowercase letters, numbers, and hyphens: {id}")
+        }));
     }
     Ok(())
 }
@@ -240,7 +277,8 @@ async fn api_delete_flow(State(st): State<Arc<StudioState>>, Json(req): Json<Flo
     if repo.join(cache_rel_path(&req.id)).exists() {
         writes.push((cache_rel_path(&req.id), None));
     }
-    let plan = build_plan(&repo, format!("フロー {} を削除", req.id), "", writes).map_err(bad)?;
+    let title = if is_ja() { format!("フロー {} を削除", req.id) } else { format!("Delete flow {}", req.id) };
+    let plan = build_plan(&repo, title, "", writes).map_err(bad)?;
     let snap = apply_plan(&repo, &plan, Some(&snapshots_dir(&repo))).map_err(bad)?;
     Ok(Json(snap))
 }
@@ -257,7 +295,11 @@ async fn api_rename_flow(State(st): State<Arc<StudioState>>, Json(req): Json<Ren
     valid_id(&req.id)?;
     valid_id(&req.new_id)?;
     if repo.join(flow_rel_path(&req.new_id)).exists() {
-        return Err(bad(format!("{} は既に存在します", req.new_id)));
+        return Err(bad(if is_ja() {
+            format!("{} は既に存在します", req.new_id)
+        } else {
+            format!("{} already exists", req.new_id)
+        }));
     }
     let text = std::fs::read_to_string(repo.join(flow_rel_path(&req.id))).map_err(bad)?;
     let mut writes = vec![(flow_rel_path(&req.new_id), Some(text)), (flow_rel_path(&req.id), None)];
@@ -267,7 +309,12 @@ async fn api_rename_flow(State(st): State<Arc<StudioState>>, Json(req): Json<Ren
         writes.push((cache_rel_path(&req.new_id), Some(cache.to_pretty_json())));
         writes.push((cache_rel_path(&req.id), None));
     }
-    let plan = build_plan(&repo, format!("{} を {} に名前変更", req.id, req.new_id), "", writes).map_err(bad)?;
+    let title = if is_ja() {
+        format!("{} を {} に名前変更", req.id, req.new_id)
+    } else {
+        format!("Rename {} to {}", req.id, req.new_id)
+    };
+    let plan = build_plan(&repo, title, "", writes).map_err(bad)?;
     apply_plan(&repo, &plan, Some(&snapshots_dir(&repo))).map_err(bad)?;
     Ok(Json(json!({ "id": req.new_id })))
 }
@@ -303,7 +350,7 @@ async fn api_inline_act(State(st): State<Arc<StudioState>>, Json(req): Json<Inli
     let flow = parse_flow(&req.id, &req.text).map_err(|e| bad(e.message))?;
     let cache = load_cache(&repo, &req.id);
     let key = e2e_core::cache::step_cache_key(&flow, req.step_index);
-    let entry = cache.entries.get(&key).ok_or_else(|| bad("この act はまだ記録されていません。一度実行してください"))?;
+    let entry = cache.entries.get(&key).ok_or_else(|| bad(tr("この act はまだ記録されていません。一度実行してください", "This act has not been recorded yet. Run the flow once first")))?;
     let yaml = e2e_runtime::ai::inline_act_text(&flow, Some(&req.text), req.step_index, &entry.steps).map_err(bad)?;
     Ok(Json(json!({ "yaml": yaml })))
 }
@@ -424,7 +471,7 @@ struct RollbackReq {
 
 async fn api_rollback(State(st): State<Arc<StudioState>>, Json(req): Json<RollbackReq>) -> ApiResult<Value> {
     let repo = repo_of(&st, &req.repo).await?;
-    let snap = list_snapshots(&snapshots_dir(&repo)).into_iter().find(|s| s.id == req.id).ok_or_else(|| bad("スナップショットが見つかりません"))?;
+    let snap = list_snapshots(&snapshots_dir(&repo)).into_iter().find(|s| s.id == req.id).ok_or_else(|| bad(tr("スナップショットが見つかりません", "Snapshot not found")))?;
     rollback(&repo, &snap).map_err(bad)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -483,7 +530,11 @@ async fn api_save_secrets(State(st): State<Arc<StudioState>>, Json(req): Json<Se
     let mut cur = e2e_runtime::secrets::load_secrets(&repo);
     for (k, v) in req.values {
         if !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || k.is_empty() {
-            return Err(bad(format!("環境変数名として使えません: {k}")));
+            return Err(bad(if is_ja() {
+                format!("環境変数名として使えません: {k}")
+            } else {
+                format!("Invalid environment variable name: {k}")
+            }));
         }
         match v {
             Some(v) => {
@@ -569,7 +620,7 @@ async fn api_runs(State(st): State<Arc<StudioState>>, Query(q): Query<RunsQuery>
 async fn api_run_report(State(st): State<Arc<StudioState>>, AxPath(id): AxPath<String>, Query(q): Query<RepoQuery>) -> ApiResult<Value> {
     let repo = repo_of(&st, &q.repo).await?;
     if id.contains('/') || id.contains("..") {
-        return Err(bad("不正な ID です"));
+        return Err(bad(tr("不正な ID です", "Invalid ID")));
     }
     let report = load_report(&runs_dir(&repo).join(&id)).map_err(bad)?;
     let mut v = serde_json::to_value(&report).map_err(bad)?;
@@ -608,7 +659,7 @@ async fn api_jobs(State(st): State<Arc<StudioState>>) -> ApiResult<Vec<crate::st
 }
 
 async fn api_job(State(st): State<Arc<StudioState>>, AxPath(id): AxPath<String>) -> ApiResult<crate::state::Job> {
-    st.jobs.read().await.iter().find(|j| j.id == id).cloned().map(Json).ok_or_else(|| bad("ジョブが見つかりません"))
+    st.jobs.read().await.iter().find(|j| j.id == id).cloned().map(Json).ok_or_else(|| bad(tr("ジョブが見つかりません", "Job not found")))
 }
 
 async fn api_cancel_job(State(st): State<Arc<StudioState>>, AxPath(id): AxPath<String>) -> ApiResult<Value> {
@@ -659,7 +710,7 @@ async fn serve_ui(uri: Uri) -> Response {
         }
         None => match UiAssets::get("index.html") {
             Some(f) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())], f.data.into_owned()).into_response(),
-            None => (StatusCode::NOT_FOUND, "UI がビルドされていません（cd ui && npm run build）").into_response(),
+            None => (StatusCode::NOT_FOUND, tr("UI がビルドされていません（cd ui && npm run build）", "UI is not built yet (run `cd ui && npm run build`)")).into_response(),
         },
     }
 }

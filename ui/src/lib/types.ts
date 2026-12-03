@@ -1,5 +1,8 @@
 // サーバー（Rust）の型に対応する TypeScript 型。
 
+export type Lang = 'ja' | 'en';
+export type LangPref = 'auto' | Lang;
+
 export interface Locator {
   role?: string; name?: string; label?: string; placeholder?: string; text?: string; testId?: string;
   alt?: string; title?: string; css?: string; target?: string; exact?: boolean; nth?: number; within?: Locator;
@@ -45,7 +48,7 @@ export interface Workspace {
 }
 
 export interface RepoEntry { path: string; name: string; remote?: string | null; added_at: string; last_opened?: string | null }
-export interface StateInfo { repos: RepoEntry[]; active: string | null; version: string; home: string; desktop: boolean }
+export interface StateInfo { repos: RepoEntry[]; active: string | null; version: string; home: string; desktop: boolean; lang: Lang; lang_pref: Lang | null }
 
 export interface RouteHint { path: string; source: string; kind: string }
 export interface RepoScan {
@@ -112,4 +115,5 @@ export type WsEvent =
   | { type: 'job_log'; payload: { job_id: string; log: JobLog } }
   | { type: 'run'; payload: RunEvent }
   | { type: 'workspace_changed'; payload: { repo: string } }
-  | { type: 'repos_changed' };
+  | { type: 'repos_changed' }
+  | { type: 'preferences_changed'; payload: { lang: Lang; lang_pref: Lang | null } };

@@ -1,6 +1,7 @@
 // 小さな UI 部品。
 import type { ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 type BtnVariant = 'primary' | 'ghost' | 'subtle' | 'danger' | 'ember';
 export function Button({ children, onClick, variant = 'subtle', disabled, title, icon, className = '', type = 'button', size = 'md' }: {
@@ -34,7 +35,8 @@ export function IconButton({ icon, onClick, title, active, disabled, className =
 }
 
 export function Spinner({ size = 14, className = '' }: { size?: number; className?: string }) {
-  return <Loader2 size={size} className={`spin ${className}`} aria-label="処理中" />;
+  const { t } = useI18n();
+  return <Loader2 size={size} className={`spin ${className}`} aria-label={t('common.working')} />;
 }
 
 export function Dot({ color, pulse }: { color: string; pulse?: boolean }) {
@@ -67,14 +69,15 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 
 /** 決定論性メーター: 決定論（steel）とキャッシュ済み act（tide）と AI（ember）の比率 */
 export function DeterminismBar({ det, cached, ai, judge, height = 4 }: { det: number; cached: number; ai: number; judge: number; height?: number }) {
+  const { t } = useI18n();
   const total = det + cached + ai + judge || 1;
-  const seg = (n: number, c: string, t: string) => n > 0 && <span title={`${t}: ${n}`} style={{ width: `${(n / total) * 100}%`, background: c }} />;
+  const seg = (n: number, c: string, label: string) => n > 0 && <span title={`${label}: ${n}`} style={{ width: `${(n / total) * 100}%`, background: c }} />;
   return (
     <div className="flex w-full overflow-hidden rounded-full bg-ink-3" style={{ height }}>
-      {seg(det, 'var(--color-steel)', '決定論')}
-      {seg(cached, 'var(--color-tide)', 'キャッシュ済み act')}
-      {seg(ai, 'var(--color-ember)', '未記録の act')}
-      {seg(judge, 'var(--color-orchid)', '自然言語 assert')}
+      {seg(det, 'var(--color-steel)', t('det.deterministic'))}
+      {seg(cached, 'var(--color-tide)', t('det.cachedAct'))}
+      {seg(ai, 'var(--color-ember)', t('det.uncachedAct'))}
+      {seg(judge, 'var(--color-orchid)', t('det.aiAssert'))}
     </div>
   );
 }

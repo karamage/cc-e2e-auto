@@ -1,8 +1,9 @@
 // ステップレール: 各ステップの「決定論か AI か」と実行状態を縦のレールで見せる。
 import { useState } from 'react';
 import { ChevronRight, Image as ImageIcon, Lock, Play, Sparkles, Wand2 } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import type { Step, StepResult } from '../lib/types';
-import { KEYWORD_LABEL, SOURCE_COLOR, SOURCE_LABEL, STATUS_COLOR, describeStep, fmtMs, railColor, stepClass } from '../lib/steps';
+import { SOURCE_COLOR, STATUS_COLOR, describeStep, fmtMs, keywordLabel, railColor, sourceLabel, stepClass } from '../lib/steps';
 import { Pill, Spinner } from './ui';
 
 export interface RailStep {
@@ -25,8 +26,9 @@ export function StepRail({
   onInline: (index: number) => void;
   onPreview: (src: string, caption: string) => void;
 }) {
+  const { t } = useI18n();
   return (
-    <ol className="relative py-2" aria-label="ステップ">
+    <ol className="relative py-2" aria-label={t('rail.aria')}>
       {start && (
         <li className="flex items-center gap-2 py-1 pr-3 pl-[34px] text-[12px] text-mute">
           start <span className="font-mono text-fg-2">{start}</span>
@@ -45,6 +47,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
   onFocus: (index: number) => void; onRunTo: (index: number) => void; onHarden: (index: number, steps: Step[]) => void;
   onInline: (index: number) => void; onPreview: (src: string, caption: string) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const r = s.result;
   const cls = stepClass(s.step.kind);
@@ -54,7 +57,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
   const nodeColor = status && status !== 'pending' ? STATUS_COLOR[status] : rail;
   const shot = r?.screenshot && artifactBase ? `${artifactBase}/${r.screenshot}` : null;
   const hasDetail = !!(r?.error || r?.ai_reason || (r?.resolved?.length ?? 0) > 0 || (r?.harden_suggestion?.length ?? 0) > 0);
-  const label = KEYWORD_LABEL[s.step.kind] ?? s.step.kind;
+  const label = keywordLabel(s.step.kind);
 
   return (
     <li className="group relative flex gap-0 pr-2">
@@ -67,17 +70,17 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
       </div>
       <div className={`min-w-0 flex-1 rounded-md px-2 py-1.5 transition-colors hover:bg-ink-2 ${status === 'failed' ? 'bg-fail-dim/40' : ''}`}>
         <div className="flex items-start gap-2">
-          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onFocus(s.index)} title="エディタでこの行を表示">
+          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onFocus(s.index)} title={t('rail.focusLine')}>
             <div className="flex items-center gap-1.5">
               <span className="w-5 shrink-0 text-right font-mono text-[11px] text-mute">{s.index + 1}</span>
               <span className="shrink-0 text-[11px] font-semibold" style={{ color: isAi ? (cls === 'ai-act' ? (s.cached ? 'var(--color-tide)' : 'var(--color-ember)') : 'var(--color-orchid)') : 'var(--color-fg-2)' }}>
                 {label}
               </span>
               {cls === 'ai-act' && (s.cached
-                ? <Pill color="var(--color-tide)" title="記録済み: 次回はモデル無しで再生します"><Lock size={10} />記録済み</Pill>
-                : <Pill color="var(--color-ember)" title="未記録: 実行時に AI が解決し、後続の検証が通ると記録されます"><Sparkles size={10} />AI</Pill>)}
+                ? <Pill color="var(--color-tide)" title={t('rail.cachedHint')}><Lock size={10} />{t('rail.cachedBadge')}</Pill>
+                : <Pill color="var(--color-ember)" title={t('rail.aiHint')}><Sparkles size={10} />AI</Pill>)}
               {r && r.status !== 'pending' && r.status !== 'skipped' && (
-                <Pill color={SOURCE_COLOR[r.source]}>{SOURCE_LABEL[r.source]}</Pill>
+                <Pill color={SOURCE_COLOR[r.source]}>{sourceLabel(r.source)}</Pill>
               )}
               {s.running && <Spinner size={11} className="text-ember" />}
             </div>
@@ -88,12 +91,12 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
           <div className="flex shrink-0 items-center gap-1 pt-0.5">
             {r && r.duration_ms > 0 && <span className="font-mono text-[10.5px] text-mute">{fmtMs(r.duration_ms)}</span>}
             {shot && (
-              <button type="button" title="スクリーンショット" onClick={() => onPreview(shot, `${s.index + 1}. ${describeStep(s.step)}`)}
+              <button type="button" title={t('rail.screenshot')} onClick={() => onPreview(shot, `${s.index + 1}. ${describeStep(s.step)}`)}
                 className="overflow-hidden rounded border border-line hover:border-steel">
                 <img src={shot} alt="" className="h-7 w-11 object-cover object-top" loading="lazy" />
               </button>
             )}
-            <button type="button" title="ここまで実行" onClick={() => onRunTo(s.index)}
+            <button type="button" title={t('rail.runToHere')} onClick={() => onRunTo(s.index)}
               className="invisible rounded p-1 text-mute group-hover:visible hover:bg-ink-3 hover:text-steel">
               <Play size={12} />
             </button>
@@ -106,7 +109,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
           <div className="ml-[26px]">
             <button type="button" onClick={() => setOpen(!open)} className="mt-1 inline-flex items-center gap-1 text-[11.5px] text-mute hover:text-fg-2">
               <ChevronRight size={12} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
-              {cls === 'ai-act' ? `AI の解決 ${r?.resolved.length ?? 0} 操作` : cls === 'ai-assert' ? 'AI の判定' : '詳細'}
+              {cls === 'ai-act' ? t('rail.aiResolved', { n: r?.resolved.length ?? 0 }) : cls === 'ai-assert' ? t('rail.aiJudgment') : t('common.details')}
             </button>
             {open && (
               <div className="mt-1 space-y-1.5 border-l border-line pl-2.5">
@@ -115,7 +118,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
                   <ul className="space-y-0.5">
                     {r!.resolved.map((x, k) => (
                       <li key={k} className="flex gap-1.5 font-mono text-[11.5px] text-fg-2">
-                        <span className="text-steel">{KEYWORD_LABEL[x.kind] ?? x.kind}</span>
+                        <span className="text-steel">{keywordLabel(x.kind)}</span>
                         <span className="truncate">{describeStep(x)}</span>
                       </li>
                     ))}
@@ -123,12 +126,12 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
                 )}
                 {cls === 'ai-act' && s.cached && (
                   <button type="button" onClick={() => onInline(s.index)} className="inline-flex items-center gap-1 text-[11.5px] text-tide hover:underline">
-                    <Wand2 size={11} />記録を決定論的ステップとしてフローに展開
+                    <Wand2 size={11} />{t('rail.inlineAction')}
                   </button>
                 )}
                 {cls === 'ai-assert' && (r?.harden_suggestion.length ?? 0) > 0 && (
                   <div className="rounded border border-line bg-ink-0/60 p-2">
-                    <div className="mb-1 text-[11.5px] text-fg-2">AI 無しで確かめる expect 案</div>
+                    <div className="mb-1 text-[11.5px] text-fg-2">{t('rail.hardenTitle')}</div>
                     <ul className="mb-1.5 space-y-0.5">
                       {r!.harden_suggestion.map((x, k) => (
                         <li key={k} className="font-mono text-[11.5px] text-steel">{describeStep(x)}</li>
@@ -136,7 +139,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
                     </ul>
                     <button type="button" onClick={() => onHarden(s.index, r!.harden_suggestion)}
                       className="inline-flex items-center gap-1 rounded bg-steel-dim px-2 py-0.5 text-[11.5px] text-steel hover:brightness-125">
-                      <Lock size={11} />Harden（expect に固定）
+                      <Lock size={11} />{t('rail.hardenBtn')}
                     </button>
                   </div>
                 )}
@@ -145,7 +148,7 @@ function RailItem({ s, last, artifactBase, onFocus, onRunTo, onHarden, onInline,
           </div>
         )}
         {!r && cls === 'ai-assert' && (
-          <div className="mt-0.5 ml-[26px] flex items-center gap-1 text-[11px] text-mute"><ImageIcon size={11} />実行すると固定化（Harden）の案が出ます</div>
+          <div className="mt-0.5 ml-[26px] flex items-center gap-1 text-[11px] text-mute"><ImageIcon size={11} />{t('rail.hardenHint')}</div>
         )}
       </div>
     </li>

@@ -2,6 +2,7 @@
 
 use crate::cache::{FlowCache, step_cache_key};
 use crate::flow::{Flow, StepKind, referenced_vars, step_templates};
+use crate::i18n::{is_ja, tr};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
@@ -60,7 +61,7 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
     };
 
     if steps.is_empty() {
-        push(&mut d, "E001", Severity::Error, "ステップがありません".into(), None, None);
+        push(&mut d, "E001", Severity::Error, tr("ステップがありません", "No steps defined").into(), None, None);
     }
 
     if flow.start.is_none() && !matches!(steps.first().map(|s| &s.kind), Some(StepKind::Open { .. }))
@@ -69,8 +70,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
             &mut d,
             "W010",
             Severity::Warning,
-            "最初に開くページ（`start` か先頭の `open`）がありません。前のテストの状態に依存します"
-                .into(),
+            tr(
+                "最初に開くページ（`start` か先頭の `open`）がありません。前のテストの状態に依存します",
+                "No initial page (`start` or leading `open`). The flow may depend on prior test state",
+            )
+            .into(),
             None,
             Some("add_open"),
         );
@@ -82,7 +86,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
             &mut d,
             "E002",
             Severity::Error,
-            "検証（expect / assert / wait）が 1 つもありません。何も確かめないテストは常に通ります".into(),
+            tr(
+                "検証（expect / assert / wait）が 1 つもありません。何も確かめないテストは常に通ります",
+                "No verification step (expect / assert / wait). A test that verifies nothing always passes",
+            )
+            .into(),
             None,
             None,
         );
@@ -99,7 +107,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                         &mut d,
                         "W001",
                         Severity::Warning,
-                        "この act の後に検証がないため、操作の記録が確認されずキャッシュに保存されません（毎回 AI を呼びます）".into(),
+                        tr(
+                            "この act の後に検証がないため、操作の記録が確認されずキャッシュに保存されません（毎回 AI を呼びます）",
+                            "No verification follows this act, so its recording will not be verified or cached (AI will be called on every run)",
+                        )
+                        .into(),
                         Some(i),
                         Some("add_verification"),
                     );
@@ -109,7 +121,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                         &mut d,
                         "W002",
                         Severity::Warning,
-                        "act の指示が長すぎます。1 つの act は 1 つの目的に絞ると、記録と再生が安定します".into(),
+                        tr(
+                            "act の指示が長すぎます。1 つの act は 1 つの目的に絞ると、記録と再生が安定します",
+                            "This act instruction is too long. Keep each act focused on one goal for reliable recording and replay",
+                        )
+                        .into(),
                         Some(i),
                         Some("split_act"),
                     );
@@ -124,20 +140,26 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                     &mut d,
                     "I001",
                     Severity::Info,
-                    "自然言語の assert は毎回 AI が判定します。Harden で決定論的な expect に固定できます".into(),
+                    tr(
+                        "自然言語の assert は毎回 AI が判定します。Harden で決定論的な expect に固定できます",
+                        "Natural-language assert calls AI on every run. Use Harden to turn it into a deterministic expect",
+                    )
+                    .into(),
                     Some(i),
                     Some("harden"),
                 );
             }
             StepKind::Wait { expect: None, ms } => {
+                let n = ms.unwrap_or(0);
                 push(
                     &mut d,
                     "W003",
                     Severity::Warning,
-                    format!(
-                        "固定時間の待機（{}ms）は不安定さの原因です。要素や URL の出現を待ってください",
-                        ms.unwrap_or(0)
-                    ),
+                    if is_ja() {
+                        format!("固定時間の待機（{n}ms）は不安定さの原因です。要素や URL の出現を待ってください")
+                    } else {
+                        format!("Fixed sleep ({n}ms) causes flakiness. Wait for an element or URL instead")
+                    },
                     Some(i),
                     Some("replace_wait"),
                 );
@@ -150,14 +172,16 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
             | StepKind::Fill { target, .. }
             | StepKind::Select { target, .. } => {
                 if target.is_brittle() {
+                    let css = target.css.as_deref().unwrap_or_default();
                     push(
                         &mut d,
                         "W004",
                         Severity::Warning,
-                        format!(
-                            "CSS セレクタ `{}` は DOM 変更で壊れやすい指定です。role / label / testId を優先してください",
-                            target.css.as_deref().unwrap_or_default()
-                        ),
+                        if is_ja() {
+                            format!("CSS セレクタ `{css}` は DOM 変更で壊れやすい指定です。role / label / testId を優先してください")
+                        } else {
+                            format!("CSS selector `{css}` is brittle against DOM changes. Prefer role / label / testId")
+                        },
                         Some(i),
                         None,
                     );
@@ -167,7 +191,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                         &mut d,
                         "I002",
                         Severity::Info,
-                        "nth（順番）による指定は並び替えで壊れます。within で親要素を絞り込むと安定します".into(),
+                        tr(
+                            "nth（順番）による指定は並び替えで壊れます。within で親要素を絞り込むと安定します",
+                            "Targeting by `nth` breaks when order changes. Scope with `within` on a parent element instead",
+                        )
+                        .into(),
                         Some(i),
                         None,
                     );
@@ -189,7 +217,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                     &mut d,
                     "W005",
                     Severity::Warning,
-                    "パスワードらしき値がフローに直書きされています。`${env.NAME}` で環境変数から渡してください".into(),
+                    tr(
+                        "パスワードらしき値がフローに直書きされています。`${env.NAME}` で環境変数から渡してください",
+                        "A secret-like value appears to be hardcoded. Pass it via `${env.NAME}` instead",
+                    )
+                    .into(),
                     Some(i),
                     None,
                 );
@@ -207,7 +239,11 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
                         &mut d,
                         "E003",
                         Severity::Error,
-                        format!("変数 `${{{name}}}` が vars に定義されていません"),
+                        if is_ja() {
+                            format!("変数 `${{{name}}}` が vars に定義されていません")
+                        } else {
+                            format!("Variable `${{{name}}}` is not defined in `vars`")
+                        },
                         Some(i),
                         None,
                     );
@@ -217,11 +253,16 @@ pub fn lint_flow(flow: &Flow, cache: Option<&FlowCache>) -> FlowHealth {
     }
 
     if steps.len() > 40 {
+        let len = steps.len();
         push(
             &mut d,
             "I003",
             Severity::Info,
-            format!("ステップが {} 個あります。ジャーニーごとにフローを分けると失敗箇所が絞り込みやすくなります", steps.len()),
+            if is_ja() {
+                format!("ステップが {len} 個あります。ジャーニーごとにフローを分けると失敗箇所が絞り込みやすくなります")
+            } else {
+                format!("This flow has {len} steps. Splitting by user journey makes failures easier to isolate")
+            },
             None,
             None,
         );

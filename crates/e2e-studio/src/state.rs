@@ -1,6 +1,7 @@
 //! スタジオの共有状態: 登録リポジトリ・ジョブ・実行中アプリ・WebSocket 配信・ファイル監視。
 
 use anyhow::{Result, bail};
+use e2e_core::i18n::{Lang, apply_lang_pref, current_lang, is_ja};
 use e2e_core::report::RunEvent;
 use e2e_core::scan::GitInfo;
 use e2e_runtime::app_server::AppServer;
@@ -60,6 +61,12 @@ pub struct Job {
     pub flow_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Preferences {
+    #[serde(default)]
+    pub lang: Option<Lang>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum WsEvent {
@@ -68,6 +75,7 @@ pub enum WsEvent {
     Run(RunEvent),
     WorkspaceChanged { repo: String },
     ReposChanged,
+    PreferencesChanged { lang: Lang, lang_pref: Option<Lang> },
 }
 
 pub struct StudioState {
@@ -76,6 +84,7 @@ pub struct StudioState {
     pub jobs: RwLock<Vec<Job>>,
     pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub app_servers: Mutex<HashMap<PathBuf, AppServer>>,
+    pub lang_pref: RwLock<Option<Lang>>,
     pub ws_tx: broadcast::Sender<WsEvent>,
     watcher: Mutex<Option<RecommendedWatcher>>,
 }
@@ -85,6 +94,27 @@ const MAX_JOB_LOGS: usize = 600;
 
 fn repos_path() -> PathBuf {
     home_dir().join("repos.json")
+}
+
+fn preferences_path() -> PathBuf {
+    home_dir().join("preferences.json")
+}
+
+pub fn load_preferences() -> Preferences {
+    std::fs::read_to_string(preferences_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Preferences>(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_preferences(prefs: &Preferences) {
+    let p = preferences_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        let _ = std::fs::write(p, json);
+    }
 }
 
 pub fn load_repos() -> Vec<RepoEntry> {
@@ -115,6 +145,7 @@ impl StudioState {
     pub fn new(initial: Option<PathBuf>) -> Arc<Self> {
         let (ws_tx, _) = broadcast::channel(1024);
         let repos = load_repos();
+        let prefs = load_preferences();
         let active = initial.or_else(|| {
             let mut sorted = repos.clone();
             sorted.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
@@ -126,6 +157,7 @@ impl StudioState {
             jobs: RwLock::new(Vec::new()),
             cancels: Mutex::new(HashMap::new()),
             app_servers: Mutex::new(HashMap::new()),
+            lang_pref: RwLock::new(prefs.lang),
             ws_tx,
             watcher: Mutex::new(None),
         });
@@ -139,6 +171,18 @@ impl StudioState {
         st
     }
 
+    pub async fn set_lang_pref(&self, pref: Option<Lang>) -> Lang {
+        *self.lang_pref.write().await = pref;
+        save_preferences(&Preferences { lang: pref });
+        let lang = apply_lang_pref(pref);
+        self.broadcast(WsEvent::PreferencesChanged { lang, lang_pref: pref });
+        lang
+    }
+
+    pub fn current_lang(&self) -> Lang {
+        current_lang()
+    }
+
     pub fn broadcast(&self, ev: WsEvent) {
         let _ = self.ws_tx.send(ev);
     }
@@ -146,7 +190,11 @@ impl StudioState {
     /// リポジトリを登録する（git リポジトリでなくても登録できるが、警告用に remote を記録）。
     pub async fn register(&self, path: &Path) -> Result<RepoEntry> {
         if !path.is_dir() {
-            bail!("フォルダが見つかりません: {}", path.display());
+            if is_ja() {
+                bail!("フォルダが見つかりません: {}", path.display());
+            } else {
+                bail!("Folder not found: {}", path.display());
+            }
         }
         let canonical = path.canonicalize()?;
         let git = git_remote(&canonical);

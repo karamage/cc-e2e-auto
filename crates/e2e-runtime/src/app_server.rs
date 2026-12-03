@@ -4,6 +4,7 @@
 //! 停止するので、`npm run dev` が生んだ子プロセス（vite など）も残らない。
 
 use anyhow::{Context, Result, bail};
+use e2e_core::i18n::is_ja;
 use e2e_core::workspace::StartCommand;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -117,7 +118,13 @@ impl AppServer {
         }
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = cmd.spawn().with_context(|| format!("起動コマンドを実行できません: {}", start.command))?;
+        let mut child = cmd.spawn().with_context(|| {
+            if is_ja() {
+                format!("起動コマンドを実行できません: {}", start.command)
+            } else {
+                format!("Failed to start command: {}", start.command)
+            }
+        })?;
         let logs = Arc::new(Mutex::new(VecDeque::new()));
         for pipe in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
             let logs = logs.clone();
@@ -141,12 +148,20 @@ impl AppServer {
             if let Some(c) = server.child.as_mut()
                 && let Ok(Some(status)) = c.try_wait() {
                     let tail = server.log_tail(30).await.join("\n");
-                    bail!("アプリが起動中に終了しました（{status}）。\n{tail}");
+                    if is_ja() {
+                        bail!("アプリが起動中に終了しました（{status}）。\n{tail}");
+                    } else {
+                        bail!("App exited during startup ({status}).\n{tail}");
+                    }
                 }
             if t0.elapsed() > timeout {
                 let tail = server.log_tail(30).await.join("\n");
                 server.stop().await;
-                bail!("アプリが {} 秒以内に {}{} で応答しませんでした。\n{tail}", timeout.as_secs(), base_url, start.ready_path);
+                if is_ja() {
+                    bail!("アプリが {} 秒以内に {}{} で応答しませんでした。\n{tail}", timeout.as_secs(), base_url, start.ready_path);
+                } else {
+                    bail!("App did not respond at {}{} within {}s.\n{tail}", base_url, start.ready_path, timeout.as_secs());
+                }
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
         }

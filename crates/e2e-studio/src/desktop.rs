@@ -1,7 +1,8 @@
 //! macOS ネイティブデスクトップウィンドウ（`tao` + `wry` WKWebView）とメニューバー（`muda`）。
 
-use crate::state::StudioState;
+use crate::state::{StudioState, WsEvent};
 use anyhow::Result;
+use e2e_core::i18n::{Lang, current_lang, pick, tr};
 use muda::accelerator::Accelerator;
 use muda::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,77 @@ const ID_DEVTOOLS: &str = "view.devtools";
 
 enum UserEvent {
     Menu(MenuEvent),
+    RebuildMenu(Lang),
+}
+
+fn build_menu(lang: Lang) -> Result<(Menu, Submenu)> {
+    let menu = Menu::new();
+    let about_label = match lang {
+        Lang::Ja => format!("{APP_NAME} について"),
+        Lang::En => format!("About {APP_NAME}"),
+    };
+    let app_menu = Submenu::with_items(
+        APP_NAME,
+        true,
+        &[
+            &PredefinedMenuItem::about(
+                Some(&about_label),
+                Some(AboutMetadata { name: Some(APP_NAME.into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() }),
+            ),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::hide(None),
+            &PredefinedMenuItem::hide_others(None),
+            &PredefinedMenuItem::show_all(None),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::quit(None),
+        ],
+    )?;
+    let file_menu = Submenu::with_items(
+        pick(lang, "ファイル", "File"),
+        true,
+        &[
+            &MenuItem::with_id(ID_OPEN, pick(lang, "リポジトリを登録…", "Add Repository…"), true, Some("CmdOrCtrl+O".parse::<Accelerator>()?)),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::close_window(None),
+        ],
+    )?;
+    // Edit メニューが無いと WKWebView 内で ⌘C / ⌘V / ⌘Z が効かない
+    let edit_menu = Submenu::with_items(
+        pick(lang, "編集", "Edit"),
+        true,
+        &[
+            &PredefinedMenuItem::undo(None),
+            &PredefinedMenuItem::redo(None),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::cut(None),
+            &PredefinedMenuItem::copy(None),
+            &PredefinedMenuItem::paste(None),
+            &PredefinedMenuItem::select_all(None),
+        ],
+    )?;
+    let view_menu = Submenu::with_items(
+        pick(lang, "表示", "View"),
+        true,
+        &[
+            &MenuItem::with_id(ID_RELOAD, pick(lang, "再読み込み", "Reload"), true, Some("CmdOrCtrl+R".parse::<Accelerator>()?)),
+            &MenuItem::with_id(ID_DEVTOOLS, pick(lang, "開発者ツール", "Developer Tools"), cfg!(debug_assertions), Some("CmdOrCtrl+Alt+I".parse::<Accelerator>()?)),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::fullscreen(None),
+        ],
+    )?;
+    let window_menu = Submenu::with_items(pick(lang, "ウインドウ", "Window"), true, &[&PredefinedMenuItem::minimize(None)])?;
+    menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])?;
+    Ok((menu, window_menu))
+}
+
+fn install_menu(lang: Lang) -> Option<(Menu, Submenu)> {
+    let Ok((menu, window_menu)) = build_menu(lang) else { return None };
+    #[cfg(target_os = "macos")]
+    {
+        menu.init_for_nsapp();
+        window_menu.set_as_windows_menu_for_nsapp();
+    }
+    Some((menu, window_menu))
 }
 
 pub fn launch(url: &str, rt: Handle, state: Arc<StudioState>) -> Result<()> {
@@ -34,62 +106,25 @@ pub fn launch(url: &str, rt: Handle, state: Arc<StudioState>) -> Result<()> {
         .with_devtools(cfg!(debug_assertions))
         .build(&window)?;
 
-    let menu = Menu::new();
-    let app_menu = Submenu::with_items(
-        APP_NAME,
-        true,
-        &[
-            &PredefinedMenuItem::about(Some(&format!("{APP_NAME} について")), Some(AboutMetadata { name: Some(APP_NAME.into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() })),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(None),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::quit(None),
-        ],
-    )?;
-    let file_menu = Submenu::with_items(
-        "ファイル",
-        true,
-        &[
-            &MenuItem::with_id(ID_OPEN, "リポジトリを登録…", true, Some("CmdOrCtrl+O".parse::<Accelerator>()?)),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::close_window(None),
-        ],
-    )?;
-    // Edit メニューが無いと WKWebView 内で ⌘C / ⌘V / ⌘Z が効かない
-    let edit_menu = Submenu::with_items(
-        "編集",
-        true,
-        &[
-            &PredefinedMenuItem::undo(None),
-            &PredefinedMenuItem::redo(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::cut(None),
-            &PredefinedMenuItem::copy(None),
-            &PredefinedMenuItem::paste(None),
-            &PredefinedMenuItem::select_all(None),
-        ],
-    )?;
-    let view_menu = Submenu::with_items(
-        "表示",
-        true,
-        &[
-            &MenuItem::with_id(ID_RELOAD, "再読み込み", true, Some("CmdOrCtrl+R".parse::<Accelerator>()?)),
-            &MenuItem::with_id(ID_DEVTOOLS, "開発者ツール", cfg!(debug_assertions), Some("CmdOrCtrl+Alt+I".parse::<Accelerator>()?)),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::fullscreen(None),
-        ],
-    )?;
-    let window_menu = Submenu::with_items("ウインドウ", true, &[&PredefinedMenuItem::minimize(None)])?;
-    menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])?;
-    #[cfg(target_os = "macos")]
-    {
-        menu.init_for_nsapp();
-        window_menu.set_as_windows_menu_for_nsapp();
-    }
+    let mut _menu_guard = install_menu(current_lang());
 
     let proxy = Mutex::new(event_loop.create_proxy());
+    let pref_proxy = event_loop.create_proxy();
+    {
+        let mut rx = state.ws_tx.subscribe();
+        rt.spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(WsEvent::PreferencesChanged { lang, .. }) => {
+                        let _ = pref_proxy.send_event(UserEvent::RebuildMenu(lang));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                    _ => {}
+                }
+            }
+        });
+    }
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
         if let Ok(p) = proxy.lock() {
             let _ = p.send_event(UserEvent::Menu(e));
@@ -104,9 +139,13 @@ pub fn launch(url: &str, rt: Handle, state: Arc<StudioState>) -> Result<()> {
                 rt.block_on(state.stop_all_servers());
                 *control_flow = ControlFlow::Exit;
             }
+            Event::UserEvent(UserEvent::RebuildMenu(lang)) => {
+                _menu_guard = install_menu(lang);
+            }
             Event::UserEvent(UserEvent::Menu(e)) => match e.id().as_ref() {
                 ID_OPEN => {
-                    if let Some(p) = rfd::FileDialog::new().set_title("E2E テストを作るリポジトリを選択").pick_folder() {
+                    let title = tr("E2E テストを作るリポジトリを選択", "Select a repository for E2E tests");
+                    if let Some(p) = rfd::FileDialog::new().set_title(title).pick_folder() {
                         let st = state.clone();
                         rt.spawn(async move {
                             if st.activate(&p).await.is_ok() {

@@ -12,6 +12,7 @@
 pub mod cache;
 pub mod export;
 pub mod flow;
+pub mod i18n;
 pub mod lint;
 pub mod report;
 pub mod sandbox;

@@ -1,17 +1,19 @@
 // IDE の外枠: タイトルバー・アクティビティバー・タブ・下部パネル・トースト・初回画面。
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, Bot, ChevronDown, CircleAlert, FolderGit2, FolderOpen, ListChecks, PanelBottom, PanelLeft, PanelRight, Play, Plus,
+  Activity, Bot, Check, ChevronDown, CircleAlert, FolderGit2, FolderOpen, Globe, ListChecks, PanelBottom, PanelLeft, PanelRight, Play, Plus,
   Radar, Settings as SettingsIcon, Square, Trash2, X, Command, CheckCircle2, Info, Server,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { registerRepo, selectRepo } from '../lib/actions';
+import { registerRepo, selectRepo, setLanguage } from '../lib/actions';
+import { LANGUAGES, useI18n } from '../lib/i18n';
 import { closeTab, dismissToast, openTab, setState, toast, useStore, type Activity as ActivityId } from '../lib/store';
-import type { AppStatus } from '../lib/types';
+import type { AppStatus, LangPref } from '../lib/types';
 import { Button, IconButton, Kbd, Spinner } from './ui';
 import { JobIcon } from './AiPanel';
 
 export function TitleBar() {
+  const { t } = useI18n();
   const info = useStore((s) => s.info);
   const repo = useStore((s) => s.repo);
   const ws = useStore((s) => s.ws);
@@ -28,7 +30,7 @@ export function TitleBar() {
       <div className="relative">
         <button type="button" onClick={() => setOpen(!open)} className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] hover:bg-ink-3">
           <FolderGit2 size={14} className="text-steel" />
-          <span className="max-w-[220px] truncate">{ws?.repo_name ?? 'リポジトリを選択'}</span>
+          <span className="max-w-[220px] truncate">{ws?.repo_name ?? t('chrome.selectRepo')}</span>
           <ChevronDown size={12} className="text-mute" />
         </button>
         {open && (
@@ -41,7 +43,7 @@ export function TitleBar() {
                     <div className="truncate text-[12.5px]">{r.name}</div>
                     <div className="truncate font-mono text-[10.5px] text-mute">{r.remote ?? r.path}</div>
                   </button>
-                  <button type="button" title="登録を解除（ファイルは消えません）" className="invisible text-mute group-hover:visible hover:text-fail"
+                  <button type="button" title={t('chrome.unregisterRepo')} className="invisible text-mute group-hover:visible hover:text-fail"
                     onClick={async () => { await api.removeRepo(r.path); if (r.path === repo) setState({ repo: null, ws: null, tabs: [], activeTab: null }); }}>
                     <Trash2 size={12} />
                   </button>
@@ -49,7 +51,7 @@ export function TitleBar() {
               ))}
               <div className="my-1 border-t border-line" />
               <button type="button" onClick={() => { setOpen(false); setState({ repo: null, ws: null, tabs: [], activeTab: null }); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12.5px] hover:bg-ink-3">
-                <Plus size={13} />リポジトリを登録
+                <Plus size={13} />{t('chrome.addRepo')}
               </button>
             </div>
           </>
@@ -58,12 +60,49 @@ export function TitleBar() {
       {repo && <AppServerChip repo={repo} />}
       <div className="flex-1" />
       <button type="button" onClick={() => setState({ palette: true })} className="flex h-7 w-72 items-center gap-2 rounded-md border border-line bg-ink-0 px-2 text-[12px] text-mute hover:border-line-strong">
-        <Command size={12} />フロー・コマンドを検索<span className="ml-auto"><Kbd>⌘P</Kbd></span>
+        <Command size={12} />{t('chrome.searchPalette')}<span className="ml-auto"><Kbd>⌘P</Kbd></span>
       </button>
       <div className="flex-1" />
-      <IconButton icon={<PanelLeft size={15} />} title="サイドバー（⌘B）" active={sidebar} onClick={() => setState({ sidebar: !sidebar })} />
-      <IconButton icon={<PanelBottom size={15} />} title="下部パネル（⌘J）" active={bottom} onClick={() => setState({ bottom: !bottom })} />
-      <IconButton icon={<PanelRight size={15} />} title="AI パネル（⌘L）" active={aiPanel} onClick={() => setState({ aiPanel: !aiPanel })} />
+      <LanguageSwitcher />
+      <IconButton icon={<PanelLeft size={15} />} title={t('chrome.toggleSidebar')} active={sidebar} onClick={() => setState({ sidebar: !sidebar })} />
+      <IconButton icon={<PanelBottom size={15} />} title={t('chrome.toggleBottom')} active={bottom} onClick={() => setState({ bottom: !bottom })} />
+      <IconButton icon={<PanelRight size={15} />} title={t('chrome.toggleAiPanel')} active={aiPanel} onClick={() => setState({ aiPanel: !aiPanel })} />
+    </div>
+  );
+}
+
+function LanguageSwitcher() {
+  const { lang, langPref, t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const current = LANGUAGES.find((l) => l.code === lang);
+  const choose = (pref: LangPref) => {
+    setOpen(false);
+    setLanguage(pref);
+  };
+  const option = (pref: LangPref, label: string) => (
+    <button key={pref} type="button" onClick={() => choose(pref)}
+      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[12px] hover:bg-ink-3">
+      <span className="w-3.5 text-steel">{langPref === pref ? <Check size={12} /> : null}</span>
+      <span className="flex-1">{label}</span>
+    </button>
+  );
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen(!open)} title={t('lang.title')} aria-label={t('lang.title')}
+        className="flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-mute hover:bg-ink-3 hover:text-fg">
+        <Globe size={13} />
+        <span>{current?.short ?? lang.toUpperCase()}</span>
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="absolute top-8 right-0 z-40 w-44 rounded-lg border border-line-strong bg-ink-2 p-1 shadow-2xl shadow-black/40">
+            {option('auto', t('lang.auto'))}
+            <div className="my-1 border-t border-line" />
+            {LANGUAGES.map((l) => option(l.code, l.label))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -82,6 +121,7 @@ function Logo() {
 }
 
 function AppServerChip({ repo }: { repo: string }) {
+  const { t } = useI18n();
   const ws = useStore((s) => s.ws);
   const jobs = useStore((s) => s.jobs);
   const [st, setSt] = useState<AppStatus | null>(null);
@@ -89,13 +129,13 @@ function AppServerChip({ repo }: { repo: string }) {
   const refresh = () => api.appStatus(repo).then(setSt).catch(() => {});
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 5000);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo, jobs.length]);
   const external = ws?.config.base_url;
   if (external) {
-    return <span className="flex items-center gap-1.5 rounded-md px-2 text-[11.5px] text-mute" title="設定の URL に繋ぎます"><Server size={12} className="text-steel" />{external}</span>;
+    return <span className="flex items-center gap-1.5 rounded-md px-2 text-[11.5px] text-mute" title={t('chrome.externalUrlHint')}><Server size={12} className="text-steel" />{external}</span>;
   }
   const start = ws?.config.start ?? ws?.profile?.start;
   if (!start) return null;
@@ -105,12 +145,12 @@ function AppServerChip({ repo }: { repo: string }) {
       {st?.running ? (
         <>
           <a href={st.base_url ?? '#'} target="_blank" rel="noreferrer" className="font-mono text-fg-2 hover:text-steel">{st.base_url?.replace('http://', '')}</a>
-          <button type="button" title="アプリを停止" onClick={async () => { await api.appStop(repo); refresh(); }} className="ml-1 text-mute hover:text-fail"><Square size={10} /></button>
+          <button type="button" title={t('chrome.stopApp')} onClick={async () => { await api.appStop(repo); refresh(); }} className="ml-1 text-mute hover:text-fail"><Square size={10} /></button>
         </>
       ) : (
         <button type="button" disabled={busy} title={start.command} className="flex items-center gap-1 text-mute hover:text-fg"
           onClick={async () => { setBusy(true); try { await api.appStart(repo); } catch (e) { toast(String((e as Error).message), 'error'); } setBusy(false); refresh(); }}>
-          {busy ? <Spinner size={10} /> : <Play size={10} />}アプリを起動
+          {busy ? <Spinner size={10} /> : <Play size={10} />}{t('chrome.startApp')}
         </button>
       )}
     </div>
@@ -118,6 +158,7 @@ function AppServerChip({ repo }: { repo: string }) {
 }
 
 export function ActivityBar() {
+  const { t } = useI18n();
   const activity = useStore((s) => s.activity);
   const sidebar = useStore((s) => s.sidebar);
   const repo = useStore((s) => s.repo);
@@ -132,14 +173,14 @@ export function ActivityBar() {
     </button>
   );
   return (
-    <nav className="flex w-11 shrink-0 flex-col items-center border-r border-line bg-ink-1" aria-label="アクティビティ">
-      {item('explorer', <ListChecks size={18} />, 'フロー')}
-      {item('coverage', <Radar size={18} />, 'カバレッジ（AI 解析）')}
-      {item('runs', <Activity size={18} />, '実行履歴')}
-      {item('jobs', <Bot size={18} />, '作業', running)}
+    <nav className="flex w-11 shrink-0 flex-col items-center border-r border-line bg-ink-1" aria-label={t('chrome.activity')}>
+      {item('explorer', <ListChecks size={18} />, t('chrome.activity.flows'))}
+      {item('coverage', <Radar size={18} />, t('chrome.activity.coverage'))}
+      {item('runs', <Activity size={18} />, t('chrome.activity.runs'))}
+      {item('jobs', <Bot size={18} />, t('chrome.activity.jobs'), running)}
       <div className="flex-1" />
       {repo && (
-        <button type="button" title="設定" aria-label="設定" onClick={() => openTab('settings', repo, '設定')} className="flex h-11 w-11 items-center justify-center text-mute hover:text-fg-2">
+        <button type="button" title={t('common.settings')} aria-label={t('common.settings')} onClick={() => openTab('settings', repo, t('tab.settings'))} className="flex h-11 w-11 items-center justify-center text-mute hover:text-fg-2">
           <SettingsIcon size={17} />
         </button>
       )}
@@ -148,21 +189,28 @@ export function ActivityBar() {
 }
 
 export function TabBar() {
+  const { t } = useI18n();
   const tabs = useStore((s) => s.tabs);
   const active = useStore((s) => s.activeTab);
   const drafts = useStore((s) => s.drafts);
+  const ws = useStore((s) => s.ws);
   if (tabs.length === 0) return null;
+  const tabTitle = (tab: (typeof tabs)[number]) => {
+    if (tab.kind === 'settings') return t('tab.settings');
+    if (tab.kind === 'overview') return ws?.repo_name || t('tab.overview');
+    return tab.title;
+  };
   return (
     <div className="flex h-9 shrink-0 items-end overflow-x-auto border-b border-line bg-ink-1" role="tablist">
-      {tabs.map((t) => {
-        const dirty = t.kind === 'flow' && drafts[t.id] !== undefined;
+      {tabs.map((tab) => {
+        const dirty = tab.kind === 'flow' && drafts[tab.id] !== undefined;
         return (
-          <div key={t.key} role="tab" aria-selected={active === t.key}
-            className={`group flex h-9 max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 text-[12px] ${active === t.key ? 'bg-ink-0 text-fg shadow-[inset_0_2px_0_var(--color-steel)]' : 'text-mute hover:text-fg-2'}`}
-            onClick={() => setState({ activeTab: t.key })}
-            onAuxClick={(e) => e.button === 1 && closeTab(t.key)}>
-            <span className="truncate">{t.title}</span>
-            <button type="button" aria-label="閉じる" onClick={(e) => { e.stopPropagation(); closeTab(t.key); }}
+          <div key={tab.key} role="tab" aria-selected={active === tab.key}
+            className={`group flex h-9 max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 text-[12px] ${active === tab.key ? 'bg-ink-0 text-fg shadow-[inset_0_2px_0_var(--color-steel)]' : 'text-mute hover:text-fg-2'}`}
+            onClick={() => setState({ activeTab: tab.key })}
+            onAuxClick={(e) => e.button === 1 && closeTab(tab.key)}>
+            <span className="truncate">{tabTitle(tab)}</span>
+            <button type="button" aria-label={t('common.close')} onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
               className={`flex h-4 w-4 items-center justify-center rounded hover:bg-ink-3 ${dirty ? '' : 'invisible group-hover:visible'}`}>
               {dirty ? <span className="h-1.5 w-1.5 rounded-full bg-fg-2 group-hover:hidden" /> : null}
               <X size={11} className={dirty ? 'hidden group-hover:block' : ''} />
@@ -175,6 +223,7 @@ export function TabBar() {
 }
 
 export function BottomPanel() {
+  const { t, dateLocale } = useI18n();
   const repo = useStore((s) => s.repo);
   const jobs = useStore((s) => s.jobs).filter((j) => j.repo === repo && (j.kind === 'run' || j.kind === 'batch'));
   const tab = useStore((s) => s.bottomTab);
@@ -191,18 +240,18 @@ export function BottomPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-line bg-ink-1">
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line px-2">
-        {(['activity', 'app'] as const).map((t) => (
-          <button key={t} type="button" onClick={() => setState({ bottomTab: t })} className={`rounded px-2 py-0.5 text-[12px] ${tab === t ? 'bg-ink-3 text-fg' : 'text-mute hover:text-fg-2'}`}>
-            {t === 'activity' ? '実行ログ' : 'アプリのログ'}
+        {(['activity', 'app'] as const).map((bt) => (
+          <button key={bt} type="button" onClick={() => setState({ bottomTab: bt })} className={`rounded px-2 py-0.5 text-[12px] ${tab === bt ? 'bg-ink-3 text-fg' : 'text-mute hover:text-fg-2'}`}>
+            {bt === 'activity' ? t('chrome.bottom.runLogs') : t('chrome.bottom.appLogs')}
           </button>
         ))}
         <div className="flex-1" />
-        <IconButton icon={<X size={13} />} title="閉じる（⌘J）" onClick={() => setState({ bottom: false })} />
+        <IconButton icon={<X size={13} />} title={t('chrome.bottom.close')} onClick={() => setState({ bottom: false })} />
       </div>
       {tab === 'activity' ? (
         <div className="flex min-h-0 flex-1">
           <ul className="w-56 shrink-0 overflow-auto border-r border-line py-1">
-            {jobs.length === 0 && <li className="px-3 py-2 text-[12px] text-mute">実行はまだありません</li>}
+            {jobs.length === 0 && <li className="px-3 py-2 text-[12px] text-mute">{t('chrome.bottom.noRuns')}</li>}
             {jobs.slice(0, 30).map((j) => (
               <li key={j.id}>
                 <button type="button" onClick={() => setSel(j.id)} className={`flex w-full items-center gap-2 px-3 py-1 text-left text-[12px] hover:bg-ink-2 ${job?.id === j.id ? 'bg-ink-2' : ''}`}>
@@ -214,12 +263,12 @@ export function BottomPanel() {
           <div ref={logRef} className="min-w-0 flex-1 overflow-auto p-2 font-mono text-[11.5px] leading-relaxed">
             {job?.logs.map((l, i) => (
               <div key={i} className={l.level === 'error' ? 'text-fail' : l.level === 'warn' ? 'text-ember' : l.level === 'ai' ? 'text-[#ffd59a]' : l.level === 'tool' ? 'text-steel' : 'text-fg-2'}>
-                <span className="mr-2 text-[#4d5a77]">{new Date(l.at).toLocaleTimeString('ja-JP')}</span>{l.message}
+                <span className="mr-2 text-[#4d5a77]">{new Date(l.at).toLocaleTimeString(dateLocale)}</span>{l.message}
               </div>
             ))}
             {job?.error && <div className="text-fail">{job.error}</div>}
             {job?.status === 'succeeded' && job.result?.run_id && (
-              <button type="button" className="mt-1 text-steel hover:underline" onClick={() => openTab('run', job.result.run_id, `実行 ${job.flow_id ?? ''}`)}>実行レポートを開く</button>
+              <button type="button" className="mt-1 text-steel hover:underline" onClick={() => openTab('run', job.result.run_id, t('tab.run', { id: job.flow_id ?? '' }))}>{t('chrome.bottom.openReport')}</button>
             )}
           </div>
         </div>
@@ -227,10 +276,10 @@ export function BottomPanel() {
         <div className="min-h-0 flex-1 overflow-auto p-2 font-mono text-[11.5px] text-fg-2">
           {app?.running ? (
             <>
-              <div className="mb-1 text-mute">{app.command}（pid {app.pid ?? '-'}）{app.base_url}</div>
+              <div className="mb-1 text-mute">{t('chrome.bottom.appLine', { cmd: app.command ?? '', pid: app.pid ?? '-', url: app.base_url ?? '' })}</div>
               {app.logs.map((l, i) => <div key={i}>{l}</div>)}
             </>
-          ) : <div className="text-mute">アプリは起動していません。実行すると起動コマンドで自動的に立ち上げます。</div>}
+          ) : <div className="text-mute">{t('chrome.bottom.appNotRunning')}</div>}
         </div>
       )}
     </div>
@@ -241,13 +290,13 @@ export function Toasts() {
   const toasts = useStore((s) => s.toasts);
   return (
     <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-96 flex-col gap-2" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className="pointer-events-auto flex items-start gap-2 rounded-lg border border-line-strong bg-ink-2 px-3 py-2 text-[12.5px] shadow-xl shadow-black/40">
-          {t.kind === 'error' ? <CircleAlert size={14} className="mt-0.5 shrink-0 text-fail" /> : t.kind === 'success' ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-pass" /> : <Info size={14} className="mt-0.5 shrink-0 text-steel" />}
-          <span className="min-w-0 flex-1 whitespace-pre-wrap">{t.text}</span>
-          {t.action && (
-            <button type="button" onClick={() => { dismissToast(t.id); t.action!.run(); }}
-              className="shrink-0 rounded px-1.5 font-semibold text-steel hover:bg-ink-3">{t.action.label}</button>
+      {toasts.map((item) => (
+        <div key={item.id} className="pointer-events-auto flex items-start gap-2 rounded-lg border border-line-strong bg-ink-2 px-3 py-2 text-[12.5px] shadow-xl shadow-black/40">
+          {item.kind === 'error' ? <CircleAlert size={14} className="mt-0.5 shrink-0 text-fail" /> : item.kind === 'success' ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-pass" /> : <Info size={14} className="mt-0.5 shrink-0 text-steel" />}
+          <span className="min-w-0 flex-1 whitespace-pre-wrap">{item.text}</span>
+          {item.action && (
+            <button type="button" onClick={() => { dismissToast(item.id); item.action!.run(); }}
+              className="shrink-0 rounded px-1.5 font-semibold text-steel hover:bg-ink-3">{item.action.label}</button>
           )}
         </div>
       ))}
@@ -256,6 +305,7 @@ export function Toasts() {
 }
 
 export function Landing() {
+  const { t } = useI18n();
   const info = useStore((s) => s.info);
   const [path, setPath] = useState('');
   const [analyze, setAnalyze] = useState(true);
@@ -270,28 +320,30 @@ export function Landing() {
             <circle cx="9" cy="13" r="2.6" fill="#0d1220" stroke="#ffb547" strokeWidth="1.4" />
           </svg>
           <div>
-            <h1 className="text-[22px] font-semibold tracking-tight">E2E テストを、言葉で書いて決定論で回す</h1>
-            <p className="text-[13px] text-mute">AI が書き、AI が操作を記録し、CI ではモデル無しで再生します。</p>
+            <h1 className="text-[22px] font-semibold tracking-tight">{t('landing.headline')}</h1>
+            <p className="text-[13px] text-mute">{t('landing.subtitle')}</p>
           </div>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); if (path.trim()) registerRepo({ path: path.trim(), analyze }); }}
           className="rounded-xl border border-line bg-ink-1 p-5">
-          <label className="block text-[13px] font-semibold">git clone したリポジトリを登録する</label>
-          <p className="mt-0.5 text-[12px] text-mute">登録すると claude がソースを読んで画面とユーザージャーニーを解析します。ツールが書き込むのは <span className="font-mono text-fg-2">.cc-e2e/</span> だけです。</p>
+          <label className="block text-[13px] font-semibold">{t('landing.registerTitle')}</label>
+          <p className="mt-0.5 text-[12px] text-mute">
+            {t('landing.registerDesc')} <span className="font-mono text-fg-2">.cc-e2e/</span>{t('landing.registerDescSuffix')}
+          </p>
           <div className="mt-3 flex gap-2">
             <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/src/my-app" autoFocus
               className="min-w-0 flex-1 rounded-md border border-line-strong bg-ink-0 px-3 py-1.5 font-mono text-[13px] outline-none focus:border-steel" />
-            <Button variant="subtle" icon={<FolderOpen size={14} />} onClick={() => registerRepo({ pick_dialog: true, analyze })}>選ぶ</Button>
-            <Button variant="primary" type="submit" disabled={!path.trim()}>登録</Button>
+            <Button variant="subtle" icon={<FolderOpen size={14} />} onClick={() => registerRepo({ pick_dialog: true, analyze })}>{t('landing.browse')}</Button>
+            <Button variant="primary" type="submit" disabled={!path.trim()}>{t('landing.register')}</Button>
           </div>
           <label className="mt-3 flex items-center gap-2 text-[12px] text-fg-2">
             <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} className="accent-[var(--color-steel)]" />
-            登録したら AI で解析する
+            {t('landing.analyzeOnAdd')}
           </label>
         </form>
         {(info?.repos.length ?? 0) > 0 && (
           <div className="mt-6">
-            <div className="mb-2 text-[12px] font-semibold text-fg-2">登録済み</div>
+            <div className="mb-2 text-[12px] font-semibold text-fg-2">{t('landing.registered')}</div>
             <ul className="space-y-1">
               {info!.repos.map((r) => (
                 <li key={r.path}>
@@ -314,6 +366,7 @@ export function Landing() {
 
 /** アプリ内の確認・入力ダイアログ。 */
 export function Dialog() {
+  const { t } = useI18n();
   const d = useStore((s) => s.dialog);
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -354,7 +407,7 @@ export function Dialog() {
           </div>
         )}
         <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => close(null)}>キャンセル</Button>
+          <Button variant="ghost" onClick={() => close(null)}>{t('common.cancel')}</Button>
           <button ref={okRef} type="button" onClick={ok} disabled={!!error}
             className={`inline-flex h-7 items-center rounded-md px-3 text-[13px] font-semibold disabled:opacity-40 ${d.danger ? 'bg-fail text-ink-0 hover:brightness-110' : 'bg-steel text-ink-0 hover:brightness-110'}`}>
             {d.confirmLabel}
