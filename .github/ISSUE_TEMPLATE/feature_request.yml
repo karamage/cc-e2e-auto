@@ -1,0 +1,16 @@
+name: Feature request / 機能の提案
+description: Suggest an idea / アイデアを提案する
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / 困っていること
+      description: What are you trying to test, and what gets in the way? / 何をテストしたくて、何が妨げになっているか。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal / 提案
+      description: What would you like CC E2E Studio to do? A sample flow helps. / どう動いてほしいか。フローの例があると助かります。

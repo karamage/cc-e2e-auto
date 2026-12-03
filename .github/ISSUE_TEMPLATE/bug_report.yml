@@ -1,0 +1,27 @@
+name: Bug report / 不具合報告
+description: Something does not work as expected / 期待どおりに動かない
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 何が起きたか
+      description: Expected vs. actual. Include the error output if any. / 期待した動きと実際の動き。エラー出力があれば貼ってください。
+    validations:
+      required: true
+  - type: textarea
+    id: flow
+    attributes:
+      label: Minimal flow to reproduce / 再現する最小のフロー
+      description: The `.cc-e2e/flows/<id>.yaml` (remove secrets) and the command you ran. / フロー（秘密情報は消してください）と実行したコマンド。
+      render: yaml
+  - type: input
+    id: env
+    attributes:
+      label: Environment / 環境
+      description: "`cc-e2e-studio --version`, macOS version, `node -v`, `claude --version`"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where / どこで
+      options: [Desktop app, Web studio, CLI, CI]
