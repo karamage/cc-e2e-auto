@@ -214,7 +214,7 @@ cc-e2e-studio setup  [--chromium]           # Playwright ランタイムを入�
 | `--strict` | 再生 | **失敗**（引き継がない） | AI が判定 |
 | `--no-ai` | 再生 | **失敗** | **失敗** |
 
-## ⚙️ CI（GitHub Actions）
+## 🧪 CI（GitHub Actions）
 
 `.cc-e2e/cache/` をコミットし、strict モードで実行します。自然言語の `assert` を Harden で `expect` にしておけば、**モデルを一度も呼ばずに**回り、CI に API キーも要りません。
 

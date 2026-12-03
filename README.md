@@ -19,7 +19,7 @@
     <a href="#-features"><img src="https://img.shields.io/badge/Features-✨-blue?style=for-the-badge" alt="Features"></a>
     <a href="#-quick-start"><img src="https://img.shields.io/badge/Quick_Start-🚀-green?style=for-the-badge" alt="Quick Start"></a>
     <a href="#-writing-flows"><img src="https://img.shields.io/badge/Flow_DSL-📖-purple?style=for-the-badge" alt="Flow DSL"></a>
-    <a href="#-ci-github-actions"><img src="https://img.shields.io/badge/CI-⚙️-orange?style=for-the-badge" alt="CI"></a>
+    <a href="#-ci-github-actions"><img src="https://img.shields.io/badge/CI-🧪-orange?style=for-the-badge" alt="CI"></a>
   </p>
   <p>
     <a href="https://github.com/karamage/cc-e2e-auto/actions/workflows/ci.yml"><img src="https://github.com/karamage/cc-e2e-auto/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -76,7 +76,7 @@ CC E2E Studio splits the work: **AI for authoring, healing, and diagnosis &mdash
 - [🚀 Quick Start](#-quick-start)
 - [📝 Writing flows](#-writing-flows)
 - [💻 CLI](#-cli)
-- [⚙️ CI (GitHub Actions)](#-ci-github-actions)
+- [🧪 CI (GitHub Actions)](#-ci-github-actions)
 - [🏗 How it works](#-how-it-works)
 - [🔒 Security](#-security)
 - [🛠 Development](#-development)
@@ -238,7 +238,7 @@ cc-e2e-studio setup  [--chromium]           # install the Playwright runtime
 | `--strict` | replay | **fail** (no handoff) | AI judges |
 | `--no-ai` | replay | **fail** | **fail** |
 
-## ⚙️ CI (GitHub Actions)
+## 🧪 CI (GitHub Actions)
 
 Commit `.cc-e2e/cache/` and run in strict mode. Once natural-language asserts are hardened into `expect`, the suite runs with **zero model calls** &mdash; no API key needed in CI.
 
