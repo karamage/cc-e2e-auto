@@ -2,7 +2,7 @@
 import { api } from './api';
 import { applyDocumentLang, LANGUAGES, readStoredLangPref, resolveLang, t, writeStoredLangPref } from './i18n';
 import { closeTab, confirmDialog, getState, openTab, promptDialog, setState, toast, upsertJob, type LiveRun } from './store';
-import type { Job, LangPref, RunEvent, WsEvent } from './types';
+import type { Job, LangPref, RunEvent, Snapshot, WsEvent } from './types';
 
 /** このセッションで自分が始めたジョブ（完了時に差分を開く対象） */
 const myJobs = new Set<string>();
@@ -10,7 +10,6 @@ const myJobs = new Set<string>();
 export async function boot() {
   const info = await api.state();
   const storedPref = readStoredLangPref();
-  // サーバーに保存された設定があればそれを優先。auto のときはブラウザ設定があれば同期、無ければサーバー判定に従う。
   let langPref: LangPref = info.lang_pref ?? storedPref;
   let lang = info.lang_pref ? info.lang : storedPref !== 'auto' ? resolveLang(storedPref) : info.lang;
   if (!info.lang_pref && storedPref !== 'auto' && lang !== info.lang) {
@@ -22,8 +21,11 @@ export async function boot() {
   }
   applyDocumentLang(lang);
   setState({ info, lang, langPref });
-  const jobs = await api.jobs().catch(() => []);
-  setState({ jobs });
+  const [jobs, runtime] = await Promise.all([
+    api.jobs().catch(() => []),
+    api.runtime().catch(() => null),
+  ]);
+  setState({ jobs, runtime });
   if (info.active) await selectRepo(info.active, false);
   connectWs();
 }
@@ -39,6 +41,7 @@ export async function setLanguage(pref: LangPref, notify = false) {
     applyDocumentLang(res.lang);
     setState({ langPref: resolvedPref, lang: res.lang });
     await refreshWorkspace();
+    api.runtime().then((runtime) => setState({ runtime })).catch(() => {});
     if (notify) {
       const label = LANGUAGES.find((l) => l.code === res.lang)?.label ?? res.lang;
       toast(t('lang.switched', { lang: label }), 'info');
@@ -52,13 +55,33 @@ export async function refreshInfo() {
   setState({ info: await api.state() });
 }
 
+export async function refreshRepoTelemetry(repo?: string) {
+  const r = repo ?? getState().repo;
+  if (!r) return;
+  const [runs, secretsList, appStatus] = await Promise.all([
+    api.runs(r).catch(() => getState().runs),
+    api.secrets(r).catch(() => getState().secretsList),
+    api.appStatus(r).catch(() => getState().appStatus),
+  ]);
+  if (getState().repo === r) {
+    setState({ runs, secretsList, appStatus });
+  }
+}
+
 export async function selectRepo(path: string, activate = true) {
   try {
     if (activate) await api.activate(path);
     const ws = await api.workspace(path);
-    setState({ repo: path, ws, tabs: [], activeTab: null, drafts: {}, live: {}, latestRunByFlow: {} });
+    setState({
+      repo: path, ws, scan: null, runs: [], secretsList: [], appStatus: null,
+      tabs: [], activeTab: null, drafts: {}, live: {}, latestRunByFlow: {}, editorCursor: null,
+      cacheModalFlowId: null, exportModalFlowId: null,
+    });
     openTab('overview', path, ws.repo_name);
     await refreshInfo();
+    // バックグラウンドでスキャン・実行履歴・シークレット・アプリ状態を取得
+    api.scan(path).then((scan) => { if (getState().repo === path) setState({ scan }); }).catch(() => {});
+    refreshRepoTelemetry(path);
   } catch (e) {
     toast(String((e as Error).message), 'error');
   }
@@ -68,7 +91,9 @@ export async function refreshWorkspace() {
   const { repo } = getState();
   if (!repo) return;
   try {
-    setState({ ws: await api.workspace(repo) });
+    const ws = await api.workspace(repo);
+    setState({ ws });
+    refreshRepoTelemetry(repo);
   } catch {
     /* 一時的な失敗は次の通知で回復する */
   }
@@ -110,6 +135,46 @@ export function currentText(flowId: string): string {
   return s.drafts[flowId] ?? s.ws?.flows.find((f) => f.id === flowId)?.text ?? '';
 }
 
+export async function requestCloseTab(key: string) {
+  const s = getState();
+  if (key.startsWith('flow:')) {
+    const id = key.slice(5);
+    const saved = s.ws?.flows.find((f) => f.id === id)?.text;
+    const dirty = s.drafts[id] !== undefined && s.drafts[id] !== saved;
+    if (dirty) {
+      const title = s.ws?.flows.find((f) => f.id === id)?.flow?.title ?? id;
+      const ok = await confirmDialog({
+        title: t('tab.unsavedCloseTitle', { title }),
+        body: t('tab.unsavedCloseBody', { id }),
+        confirmLabel: t('tab.discardAndClose'),
+        danger: true,
+      });
+      if (!ok) return;
+      setState((st) => {
+        const drafts = { ...st.drafts };
+        delete drafts[id];
+        return { drafts };
+      });
+    }
+  }
+  closeTab(key);
+}
+
+export function openFlowAtStep(flowId: string, stepIndex: number) {
+  const s = getState();
+  const title = s.ws?.flows.find((f) => f.id === flowId)?.flow?.title ?? flowId;
+  openTab('flow', flowId, title);
+  setState({ focusStep: { flowId, index: stepIndex, nonce: Date.now() } });
+}
+
+export function openInlineEdit(opts?: { prompt?: string; scopeLabel?: string; selection?: string }) {
+  setState({
+    inlineEdit: true,
+    inlineEditPrompt: opts?.prompt ?? '',
+    inlineEditScope: opts?.scopeLabel ? { label: opts.scopeLabel, selection: opts.selection } : null,
+  });
+}
+
 export async function saveFlow(flowId: string, text?: string) {
   const s = getState();
   if (!s.repo) return;
@@ -132,7 +197,6 @@ export async function runFlow(flowId: string, opts: { strict?: boolean; stopAfte
   if (!s.repo) return;
   const dirty = s.drafts[flowId] !== undefined;
   try {
-    // 未保存の変更は保存してから実行する（実行結果とファイルを一致させる）
     if (dirty) await saveFlow(flowId);
     const r = await api.run({ repo: s.repo, id: flowId, strict: opts.strict, stop_after: opts.stopAfter, headed: opts.headed, no_ai: opts.noAi });
     myJobs.add(r.job_id);
@@ -151,18 +215,19 @@ export async function applyDiff() {
   const s = getState();
   const d = s.diff;
   if (!d || !s.repo) return;
+  const repo = s.repo;
   try {
+    let snap: Snapshot | null = null;
     if (d.plan) {
-      await api.planApply(s.repo, d.plan);
+      snap = await api.planApply(repo, d.plan);
       await refreshWorkspace();
       if (d.openAfter) {
         const f = getState().ws?.flows.find((x) => x.id === d.openAfter);
         openTab('flow', d.openAfter, f?.flow?.title ?? d.openAfter);
       }
     } else {
-      // 変更前の内容をスナップショットに残すため、サーバーの計画として適用する
-      const plan = await api.planPreview(s.repo, d.title, [{ rel_path: `.cc-e2e/flows/${d.flowId}.yaml`, content: d.after }], d.summary ?? '');
-      if (plan.changes.length) await api.planApply(s.repo, plan);
+      const plan = await api.planPreview(repo, d.title, [{ rel_path: `.cc-e2e/flows/${d.flowId}.yaml`, content: d.after }], d.summary ?? '');
+      if (plan.changes.length) snap = await api.planApply(repo, plan);
       setState((st) => {
         const drafts = { ...st.drafts };
         delete drafts[d.flowId];
@@ -171,7 +236,23 @@ export async function applyDiff() {
       await refreshWorkspace();
     }
     setState({ diff: null });
-    toast(t('action.changesApplied'), 'success');
+    if (snap) {
+      const snapId = snap.id;
+      toast(t('action.changesApplied'), 'success', {
+        label: t('common.undo'),
+        run: async () => {
+          try {
+            await api.rollback(repo, snapId);
+            await refreshWorkspace();
+            toast(t('common.restored'), 'info');
+          } catch (err) {
+            toast(String((err as Error).message), 'error');
+          }
+        },
+      });
+    } else {
+      toast(t('action.changesApplied'), 'success');
+    }
   } catch (e) {
     toast(String((e as Error).message), 'error');
   }
@@ -179,6 +260,9 @@ export async function applyDiff() {
 
 function onJobFinished(job: Job) {
   const mine = myJobs.has(job.id);
+  if (getState().inlineEditJobId === job.id) {
+    setState({ inlineEditJobId: null, inlineEdit: false });
+  }
   if (job.status === 'failed' && mine) {
     toast(t('action.jobFailed', { title: job.title, error: job.error ?? t('action.failedFallback') }), 'error');
   }
@@ -223,13 +307,13 @@ function onJobFinished(job: Job) {
       }
       break;
     case 'review':
-      // レビュー結果は AI パネルに出す。修正版がある場合は差分ボタンから開く
       break;
     case 'run':
     case 'batch':
       refreshWorkspace();
       break;
     case 'setup':
+      api.runtime().then((runtime) => setState({ runtime })).catch(() => {});
       if (mine) toast(t('action.runtimeInstalled'), 'success');
       break;
   }
@@ -263,7 +347,15 @@ function onRunEvent(ev: RunEvent) {
   if (ev.type === 'run_finished') {
     const live = getState().live[ev.run_id];
     const label = ev.status === 'passed' ? t('status.passed') : ev.status === 'failed' ? t('status.failed') : ev.status;
-    toast(t('action.runFinished', { flowId: live?.flowId ?? '', status: label }), ev.status === 'passed' ? 'success' : ev.status === 'failed' ? 'error' : 'info');
+    refreshRepoTelemetry();
+    toast(
+      t('action.runFinished', { flowId: live?.flowId ?? '', status: label }),
+      ev.status === 'passed' ? 'success' : ev.status === 'failed' ? 'error' : 'info',
+      {
+        label: t('ai.runReport'),
+        run: () => openTab('run', ev.run_id, t('tab.run', { id: live?.flowId ?? '' })),
+      },
+    );
   }
 }
 
@@ -360,6 +452,34 @@ export async function renameFlow(flowId: string) {
     await refreshWorkspace();
     if (wasOpen) openTab('flow', next, getState().ws?.flows.find((f) => f.id === next)?.flow?.title ?? next);
     toast(t('action.renamedFlow', { from: flowId, to: next }), 'success');
+  } catch (e) {
+    toast(String((e as Error).message), 'error');
+  }
+}
+
+/** フローを別 ID で複製する。 */
+export async function duplicateFlow(flowId: string) {
+  const s = getState();
+  if (!s.repo) return;
+  const ids = new Set(s.ws?.flows.map((f) => f.id));
+  let candidate = `${flowId}-copy`;
+  let n = 2;
+  while (ids.has(candidate)) candidate = `${flowId}-copy-${n++}`;
+  const next = await promptDialog({
+    title: t('sidebar.duplicate'),
+    confirmLabel: t('sidebar.duplicate'),
+    input: candidate,
+    inputHint: t('action.renameHint'),
+    validate: (v) => (!/^[a-z0-9][a-z0-9-]*$/.test(v) ? t('action.renameInvalid') : ids.has(v) ? t('action.renameExists', { id: v }) : null),
+  });
+  if (!next) return;
+  try {
+    const body = currentText(flowId);
+    await api.saveFlow(s.repo, next, body);
+    await refreshWorkspace();
+    const title = getState().ws?.flows.find((f) => f.id === next)?.flow?.title ?? next;
+    openTab('flow', next, title);
+    toast(t('sidebar.duplicated', { id: next }), 'success');
   } catch (e) {
     toast(String((e as Error).message), 'error');
   }

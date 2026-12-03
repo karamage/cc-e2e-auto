@@ -9,7 +9,7 @@
 //!   export/<id>.spec.ts  Playwright へのエクスポート（CI 用・任意）
 //! ```
 
-use crate::cache::FlowCache;
+use crate::cache::{CacheEntry, FlowCache};
 use crate::flow::{Flow, ParseIssue, parse_flow};
 use crate::lint::{FlowHealth, lint_flow};
 use crate::sandbox::WORKSPACE_DIR;
@@ -149,6 +149,12 @@ pub struct AppProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepCacheInfo {
+    pub key: String,
+    pub entry: CacheEntry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowEntry {
     pub id: String,
     pub rel_path: String,
@@ -160,6 +166,9 @@ pub struct FlowEntry {
     /// キャッシュ済みの act ステップ番号（0 始まり）
     #[serde(default)]
     pub cached_steps: Vec<usize>,
+    /// キャッシュ済み act ステップのキーと記録詳細（ステップ番号 → 詳細）
+    #[serde(default)]
+    pub cached_step_details: BTreeMap<usize, StepCacheInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,22 +227,24 @@ pub fn analyze_flow_text(repo: &Path, id: &str, rel: &str, text: String) -> Flow
     match parse_flow(id, &text) {
         Ok(flow) => {
             let health = lint_flow(&flow, Some(&cache));
-            let cached_steps = flow
-                .steps
-                .iter()
-                .enumerate()
-                .filter(|(i, st)| {
-                    matches!(st.kind, crate::flow::StepKind::Act { .. })
-                        && cache.entries.contains_key(&crate::cache::step_cache_key(&flow, *i))
-                })
-                .map(|(i, _)| i)
-                .collect();
+            let mut cached_steps = Vec::new();
+            let mut cached_step_details = BTreeMap::new();
+            for (i, st) in flow.steps.iter().enumerate() {
+                if matches!(st.kind, crate::flow::StepKind::Act { .. }) {
+                    let key = crate::cache::step_cache_key(&flow, i);
+                    if let Some(entry) = cache.entries.get(&key) {
+                        cached_steps.push(i);
+                        cached_step_details.insert(i, StepCacheInfo { key, entry: entry.clone() });
+                    }
+                }
+            }
             FlowEntry {
                 id: id.into(),
                 rel_path: rel.into(),
                 text,
                 cached_entries: health.act_cached,
                 cached_steps,
+                cached_step_details,
                 health: Some(health),
                 flow: Some(flow),
                 parse_error: None,
@@ -248,6 +259,7 @@ pub fn analyze_flow_text(repo: &Path, id: &str, rel: &str, text: String) -> Flow
             health: None,
             cached_entries: 0,
             cached_steps: vec![],
+            cached_step_details: BTreeMap::new(),
         },
     }
 }

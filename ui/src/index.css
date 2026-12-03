@@ -63,8 +63,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .cm-diagnostic-error { border-left-color: var(--color-fail) !important; }
 .cm-diagnostic-warning { border-left-color: var(--color-ember) !important; }
 .cm-diagnostic-info { border-left-color: var(--color-steel) !important; }
-.cm-step-gutter { width: 16px; }
-.cm-step-marker { display: block; width: 8px; height: 8px; border-radius: 50%; margin: 7px 4px 0; }
+.cm-step-gutter { width: 16px; cursor: pointer; }
+.cm-step-marker { display: block; width: 8px; height: 8px; border-radius: 50%; margin: 7px 4px 0; transition: transform .15s; }
+.cm-step-gutter:hover .cm-step-marker { transform: scale(1.25); }
 .cm-step-running { animation: pulse 1s ease-in-out infinite; }
 .cm-line-running { background: rgba(255, 181, 71, .07); }
 .cm-line-failed { background: rgba(255, 107, 107, .08); }

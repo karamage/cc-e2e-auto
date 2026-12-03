@@ -1,8 +1,11 @@
-// AI パネル: テストの作成・編集・レビューを頼むコンポーザーと、AI ジョブの経過と結果。
+// Cursor 風 AI コンポーザー: コンテキストチップ・状況連動クイックアクション・ライブ経過タイマー・トリアージ差分直結。
 import { useEffect, useRef, useState } from 'react';
-import { Bug, CheckCircle2, CircleAlert, ClipboardCopy, FileSearch, GitCompare, Search, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
+import {
+  Bug, CheckCircle2, CircleAlert, ClipboardCopy, FileCode2, FileSearch, GitCompare, Layers, Search, ShieldCheck,
+  Sparkles, Square, Wand2, X,
+} from 'lucide-react';
 import { api } from '../lib/api';
-import { currentText, startJob } from '../lib/actions';
+import { currentText, openFlowAtStep, startJob } from '../lib/actions';
 import { t as tr, useI18n } from '../lib/i18n';
 import { getState, openTab, setState, toast, useStore } from '../lib/store';
 import type { Job, ReviewResult, Triage } from '../lib/types';
@@ -12,22 +15,53 @@ import { Button, IconButton, Pill, Spinner } from './ui';
 type Mode = 'generate' | 'edit' | 'review';
 
 export function AiPanel() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const repo = useStore((s) => s.repo);
+  const ws = useStore((s) => s.ws);
+  const runs = useStore((s) => s.runs);
   const activeTab = useStore((s) => s.activeTab);
+  const cursor = useStore((s) => s.editorCursor);
   const jobs = useStore((s) => s.jobs);
   const aiJob = useStore((s) => s.aiJob);
   const flowId = activeTab?.startsWith('flow:') ? activeTab.slice(5) : null;
-  const flowTitle = useStore((s) => (flowId ? s.ws?.flows.find((f) => f.id === flowId)?.flow?.title : null));
-  const [mode, setMode] = useState<Mode>('generate');
+  const flowEntry = useStore((s) => (flowId ? s.ws?.flows.find((f) => f.id === flowId) : undefined));
+  const flowTitle = flowEntry?.flow?.title ?? null;
+
+  const [mode, setMode] = useState<Mode>(flowId ? 'edit' : 'generate');
   const [text, setText] = useState('');
   const [autoReview, setAutoReview] = useState(true);
+  const prevFlowRef = useRef<string | null>(flowId);
+
   const repoJobs = jobs.filter((j) => j.repo === repo && j.kind !== 'run' && j.kind !== 'batch');
   const focused = jobs.find((j) => j.id === aiJob) ?? repoJobs[0];
 
+  // フロータブ切替時に空入力ならコンテキストに合うモードへ自動切替
   useEffect(() => {
-    if (!flowId && mode !== 'generate') setMode('generate');
-  }, [flowId, mode]);
+    if (!flowId && mode !== 'generate') {
+      setMode('generate');
+    } else if (flowId && prevFlowRef.current !== flowId && !text.trim()) {
+      setMode('edit');
+    }
+    prevFlowRef.current = flowId;
+  }, [flowId, mode, text]);
+
+  const activeSel = cursor && cursor.flowId === flowId && cursor.selectionText ? cursor : null;
+  const latestFlowRun = flowId ? runs.find((r) => r.flow_id === flowId) : undefined;
+  const lastFailed = latestFlowRun?.status === 'failed' || latestFlowRun?.status === 'error';
+  const diagCount = flowEntry?.health?.diagnostics.length ?? 0;
+  const assertCount = flowEntry?.health?.assert_steps ?? 0;
+  const uncoveredHigh = (ws?.profile?.journeys ?? []).filter((j) => !j.covered_by && j.priority === 'high').slice(0, 2);
+
+  const runEdit = async (instruction: string) => {
+    if (!repo || !flowId || !instruction.trim()) return;
+    await startJob(api.edit({
+      repo,
+      id: flowId,
+      text: currentText(flowId),
+      instruction: instruction.trim(),
+      selection: activeSel?.selectionText || undefined,
+    }));
+  };
 
   const submit = async () => {
     if (!repo) return;
@@ -36,7 +70,7 @@ export function AiPanel() {
       return;
     }
     if (!text.trim()) return;
-    if (mode === 'edit' && flowId) await startJob(api.edit({ repo, id: flowId, text: currentText(flowId), instruction: text }));
+    if (mode === 'edit' && flowId) await runEdit(text);
     else await startJob(api.generate({ repo, request: text, review: autoReview }));
     setText('');
   };
@@ -47,53 +81,130 @@ export function AiPanel() {
     { id: 'review', label: t('ai.mode.review'), icon: <ShieldCheck size={12} />, disabled: !flowId },
   ];
 
+  // モードと現在状態に応じたワンクリック候補
+  const quickChips: { label: string; run: () => void; accent?: boolean }[] = [];
+  if (mode === 'edit' && flowId) {
+    if (lastFailed) {
+      quickChips.push({
+        label: t('ai.quick.fixFailure'),
+        accent: true,
+        run: () => runEdit(lang === 'ja' ? '直近の実行の失敗原因を確認して、このフローを修正してください' : 'Inspect the latest run failure and fix this flow'),
+      });
+    }
+    if (diagCount > 0) {
+      quickChips.push({
+        label: t('ai.quick.fixLint', { n: diagCount }),
+        run: () => runEdit(
+          lang === 'ja'
+            ? `このフローの静的診断をすべて修正してください: ${(flowEntry?.health?.diagnostics ?? []).map((d) => `${d.code} ${d.message}`).join(' / ')}`
+            : `Fix all lint diagnostics in this flow: ${(flowEntry?.health?.diagnostics ?? []).map((d) => `${d.code} ${d.message}`).join(' / ')}`,
+        ),
+      });
+    }
+    if (assertCount > 0) {
+      quickChips.push({
+        label: t('ai.quick.harden'),
+        run: () => runEdit(lang === 'ja' ? '自然言語の assert を決定論的な expect ステップに置き換えてください' : 'Replace natural-language assert steps with deterministic expect steps'),
+      });
+    }
+    quickChips.push({
+      label: t('ai.quick.addEdge'),
+      run: () => setText(lang === 'ja' ? '異常系・バリデーションエラーの確認ステップを追加する' : 'Add error handling and validation edge cases'),
+    });
+  } else if (mode === 'generate' && repo) {
+    for (const j of uncoveredHigh) {
+      quickChips.push({
+        label: t('ai.quick.genJourney', { title: j.title.length > 22 ? `${j.title.slice(0, 22)}…` : j.title }),
+        accent: true,
+        run: () => startJob(api.generate({ repo, journey_id: j.id, review: autoReview })),
+      });
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-ink-1">
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
-        <span className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-2"><Sparkles size={13} className="text-ember" />AI</span>
+        <span className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-2"><Sparkles size={13} className="text-ember" />AI Composer</span>
         <IconButton icon={<X size={14} />} title={t('ai.close')} onClick={() => setState({ aiPanel: false })} />
       </div>
 
       {/* コンポーザー */}
       <div className="shrink-0 border-b border-line p-3">
-        <div className="mb-2 flex gap-1" role="tablist">
+        <div className="mb-2 grid grid-cols-3 gap-1 rounded-lg border border-line bg-ink-0 p-0.5" role="tablist">
           {modes.map((m) => (
             <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} disabled={m.disabled} onClick={() => setMode(m.id)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] ${mode === m.id ? 'bg-ink-3 text-fg' : 'text-mute hover:text-fg-2'}`}>
+              className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${mode === m.id ? 'bg-ink-3 text-fg shadow-sm' : 'text-mute hover:text-fg-2'}`}>
               {m.icon}{m.label}
             </button>
           ))}
         </div>
+
+        {/* コンテキストチップ（Cursor の @context 表現） */}
+        <div className="mb-2 flex flex-wrap items-center gap-1 text-[10.5px]">
+          {flowId && (
+            <span className="inline-flex items-center gap-1 rounded border border-line bg-ink-0 px-1.5 py-0.5 font-mono text-steel">
+              <FileCode2 size={10} />{flowId}.yaml
+            </span>
+          )}
+          {activeSel?.selectionLines && (
+            <span className="inline-flex items-center gap-1 rounded border border-ember/40 bg-ember-dim/40 px-1.5 py-0.5 font-mono text-ember">
+              {t('ai.ctx.selection', { from: activeSel.selectionLines[0], to: activeSel.selectionLines[1] })}
+            </span>
+          )}
+          {lastFailed && (
+            <span className="inline-flex items-center gap-1 rounded border border-fail/40 bg-fail-dim/40 px-1.5 py-0.5 text-[#ffb3b3]">
+              <CircleAlert size={10} />{t('ai.ctx.lastFailed')}
+            </span>
+          )}
+          {ws?.profile && (
+            <span className="inline-flex items-center gap-1 rounded border border-line bg-ink-0 px-1.5 py-0.5 text-mute">
+              <Layers size={10} />{t('ai.ctx.profile', { n: ws.profile.screens.length })}
+            </span>
+          )}
+        </div>
+
         {mode === 'review' ? (
           <div className="rounded-lg border border-line bg-ink-0 p-3 text-[12px] text-fg-2">
             {t('ai.reviewDesc', { name: flowTitle ?? flowId ?? '' })}
             <div className="mt-2"><Button variant="primary" icon={<ShieldCheck size={13} />} onClick={submit}>{t('ai.startReview')}</Button></div>
           </div>
         ) : (
-          <div className="rounded-lg border border-line bg-ink-0 focus-within:border-line-strong">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
-              }}
-              placeholder={mode === 'edit' ? t('ai.editPlaceholder', { name: flowTitle ?? flowId ?? '' }) : t('ai.genPlaceholder')}
-              className="block w-full resize-none bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-mute" />
-            <div className="flex items-center justify-between border-t border-line px-2 py-1.5">
-              {mode === 'generate' ? (
-                <label className="flex items-center gap-1.5 text-[11.5px] text-mute">
-                  <input type="checkbox" checked={autoReview} onChange={(e) => setAutoReview(e.target.checked)} className="accent-[var(--color-steel)]" />
-                  {t('ai.autoReview')}
-                </label>
-              ) : <span />}
-              <Button variant="ember" size="sm" icon={<Sparkles size={12} />} onClick={submit} disabled={!text.trim() || !repo}>{mode === 'edit' ? t('ai.submitEdit') : t('ai.submitGen')} ⌘↵</Button>
+          <>
+            <div className="rounded-lg border border-line bg-ink-0 focus-within:border-line-strong">
+              <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+                }}
+                placeholder={mode === 'edit' ? t('ai.editPlaceholder', { name: flowTitle ?? flowId ?? '' }) : t('ai.genPlaceholder')}
+                className="block w-full resize-none bg-transparent px-3 py-2 text-[12.5px] outline-none placeholder:text-mute" />
+              <div className="flex items-center justify-between border-t border-line px-2 py-1.5">
+                {mode === 'generate' ? (
+                  <label className="flex items-center gap-1.5 text-[11px] text-mute">
+                    <input type="checkbox" checked={autoReview} onChange={(e) => setAutoReview(e.target.checked)} className="accent-[var(--color-steel)]" />
+                    {t('ai.autoReview')}
+                  </label>
+                ) : <span className="text-[10.5px] text-mute">⌘↵</span>}
+                <Button variant="ember" size="sm" icon={<Sparkles size={12} />} onClick={submit} disabled={!text.trim() || !repo}>{mode === 'edit' ? t('ai.submitEdit') : t('ai.submitGen')}</Button>
+              </div>
             </div>
-          </div>
+            {quickChips.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {quickChips.slice(0, 4).map((q) => (
+                  <button key={q.label} type="button" onClick={q.run}
+                    className={`rounded-full border px-2 py-0.5 text-[10.5px] transition-colors ${q.accent ? 'border-ember/40 bg-ember-dim/30 text-ember hover:bg-ember-dim/60' : 'border-line bg-ink-0/60 text-mute hover:border-line-strong hover:text-fg-2'}`}>
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
       {/* 経過と結果 */}
       <div className="min-h-0 flex-1 overflow-auto">
         {focused ? <JobView job={focused} /> : (
-          <div className="p-6 text-center text-[12px] text-mute">
+          <div className="p-6 text-center text-[12px] leading-relaxed text-mute">
             {t('ai.emptyBodyPrefix')}<span className="font-mono text-fg-2">claude -p</span>{t('ai.emptyBodySuffix')}
           </div>
         )}
@@ -101,6 +212,7 @@ export function AiPanel() {
 
       {repoJobs.length > 1 && (
         <div className="max-h-40 shrink-0 overflow-auto border-t border-line py-1">
+          <div className="px-3 py-0.5 text-[10px] font-semibold tracking-wider text-mute uppercase">{t('ai.recentJobs', { n: repoJobs.length })}</div>
           {repoJobs.slice(0, 12).map((j) => (
             <button key={j.id} type="button" onClick={() => setState({ aiJob: j.id })}
               className={`flex w-full items-center gap-2 px-3 py-1 text-left text-[12px] hover:bg-ink-2 ${focused?.id === j.id ? 'bg-ink-2' : ''}`}>
@@ -125,10 +237,17 @@ export function JobIcon({ job }: { job: Job }) {
 function JobView({ job }: { job: Job }) {
   const { t } = useI18n();
   const logRef = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (job.status !== 'running') return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [job.status]);
   useEffect(() => {
     if (job.status === 'running') logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [job.logs.length, job.status]);
-  const elapsed = (job.finished_at ? new Date(job.finished_at).getTime() : Date.now()) - new Date(job.started_at).getTime();
+
+  const elapsed = Math.max(0, (job.finished_at ? new Date(job.finished_at).getTime() : now) - new Date(job.started_at).getTime());
   const statusText = job.status === 'running' ? t('status.running') : job.status === 'succeeded' ? t('status.succeeded') : job.status === 'cancelled' ? t('status.cancelled') : t('status.failed');
   return (
     <div className="p-3">
@@ -147,7 +266,7 @@ function JobView({ job }: { job: Job }) {
       {job.error && <div className="mb-2 rounded-md bg-fail-dim/60 p-2 text-[12px] whitespace-pre-wrap text-[#ffb3b3]">{job.error}</div>}
       {job.status === 'succeeded' && job.result && <JobResult job={job} />}
 
-      <div ref={logRef} className={`mt-2 space-y-0.5 overflow-auto rounded-md border border-line bg-ink-0 p-2 ${job.status === 'running' ? 'max-h-[50vh]' : 'max-h-56'}`}>
+      <div ref={logRef} className={`mt-2 space-y-0.5 overflow-auto rounded-md border border-line bg-ink-0 p-2 ${job.status === 'running' ? 'max-h-[48vh]' : 'max-h-56'}`}>
         {job.logs.length === 0 && <div className="text-[11.5px] text-mute">{t('common.waiting')}</div>}
         {job.logs.map((l, i) => (
           <div key={i} className="flex gap-1.5 text-[11.5px] leading-snug">
@@ -210,7 +329,7 @@ function JobResult({ job }: { job: Job }) {
     case 'review':
       return <ReviewView review={r.review} job={job} />;
     case 'triage':
-      return <TriageView triage={r.triage} job={job} />;
+      return <TriageView triage={r.triage} job={job} flowId={job.flow_id ?? undefined} />;
     default:
       return null;
   }
@@ -233,7 +352,7 @@ function ReviewView({ review, job }: { review: ReviewResult; job: Job }) {
             <div className="flex items-center gap-1.5">
               <Pill color={sevColor[f.severity] ?? 'var(--color-mute)'}>{sevLabel[f.severity] ?? f.severity}</Pill>
               {f.step && job.flow_id && (
-                <button type="button" className="font-mono text-[11px] text-steel hover:underline" onClick={() => setState({ focusStep: { flowId: job.flow_id!, index: f.step! - 1, nonce: Date.now() } })}>
+                <button type="button" className="font-mono text-[11px] text-steel hover:underline" onClick={() => openFlowAtStep(job.flow_id!, f.step! - 1)}>
                   {t('ai.stepNumber', { n: f.step })}
                 </button>
               )}
@@ -249,7 +368,7 @@ function ReviewView({ review, job }: { review: ReviewResult; job: Job }) {
   );
 }
 
-export function TriageView({ triage, job }: { triage: Triage; job?: Job }) {
+export function TriageView({ triage, job, flowId }: { triage: Triage; job?: Job; flowId?: string }) {
   const { t } = useI18n();
   const verdicts: Record<string, { label: string; color: string; hint: string }> = {
     test_bug: { label: t('ai.verdict.test_bug'), color: 'var(--color-steel)', hint: t('ai.verdict.test_bug.hint') },
@@ -259,6 +378,28 @@ export function TriageView({ triage, job }: { triage: Triage; job?: Job }) {
   };
   const v = verdicts[triage.verdict] ?? { label: triage.verdict, color: 'var(--color-mute)', hint: '' };
   const conf = triage.confidence === 'high' ? t('priority.high') : triage.confidence === 'medium' ? t('priority.medium') : t('priority.low');
+  const resolvedFlowId = flowId ?? job?.flow_id ?? undefined;
+
+  const openFixDiff = () => {
+    if (job) {
+      openDiffFor(job);
+      return;
+    }
+    if (resolvedFlowId && triage.fixed_flow) {
+      setState({
+        diff: {
+          title: t('ai.triageDiffTitle', { id: resolvedFlowId }),
+          summary: triage.summary,
+          flowId: resolvedFlowId,
+          before: currentText(resolvedFlowId),
+          after: triage.fixed_flow,
+        },
+      });
+      return;
+    }
+    toast(t('ai.openDiffFromAiPanel'));
+  };
+
   return (
     <div className="rounded-lg border bg-ink-2 p-3" style={{ borderColor: `color-mix(in srgb, ${v.color} 40%, transparent)` }}>
       <div className="flex flex-wrap items-center gap-2">
@@ -270,9 +411,8 @@ export function TriageView({ triage, job }: { triage: Triage; job?: Job }) {
       {triage.evidence.length > 0 && (
         <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[12px] text-fg-2">{triage.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
       )}
-      <div className="mt-2 flex flex-wrap gap-2">
-        {triage.fixed_flow && job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => openDiffFor(job)}>{t('ai.reviewFixDiff')}</Button>}
-        {triage.fixed_flow && !job && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={() => toast(t('ai.openDiffFromAiPanel'))}>{t('ai.reviewFixDiff')}</Button>}
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {triage.fixed_flow && <Button size="sm" variant="primary" icon={<GitCompare size={12} />} onClick={openFixDiff}>{t('ai.reviewFixDiff')}</Button>}
         {triage.bug_report && (
           <Button size="sm" variant="subtle" icon={<ClipboardCopy size={12} />} onClick={() => navigator.clipboard.writeText(triage.bug_report!).then(() => toast(t('ai.bugReportCopied'), 'success'))}>{t('ai.copyBugReport')}</Button>
         )}

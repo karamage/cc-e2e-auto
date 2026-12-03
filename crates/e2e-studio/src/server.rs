@@ -411,6 +411,7 @@ async fn api_cache_clear(State(st): State<Arc<StudioState>>, Json(req): Json<Cac
         None => c.entries.clear(),
     }
     write_file(&repo, &cache_rel_path(&req.id), &c.to_pretty_json()).map_err(bad)?;
+    ws_workspace_changed(&st, &repo);
     Ok(Json(c))
 }
 

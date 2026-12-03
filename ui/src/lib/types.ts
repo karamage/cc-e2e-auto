@@ -27,9 +27,14 @@ export interface FlowHealth {
   verification_steps: number; determinism: number; diagnostics: Diagnostic[];
 }
 export interface ParseIssue { message: string; line: number | null }
+export interface StepCacheInfo {
+  key: string;
+  entry: CacheEntry;
+}
 export interface FlowEntry {
   id: string; rel_path: string; text: string; flow: Flow | null; parse_error: ParseIssue | null;
   health: FlowHealth | null; cached_entries: number; cached_steps: number[];
+  cached_step_details?: Record<string, StepCacheInfo>;
 }
 
 export interface StartCommand { command: string; port?: number | null; ready_path: string; env: Record<string, string>; cwd?: string | null }

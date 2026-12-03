@@ -1,14 +1,16 @@
-// IDE の外枠: タイトルバー・アクティビティバー・タブ・下部パネル・トースト・初回画面。
+// IDE の外枠: タイトルバー・アクティビティバー・タブ・下部パネル・ステータスバー・トースト・初回画面。
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, Bot, Check, ChevronDown, CircleAlert, FolderGit2, FolderOpen, Globe, ListChecks, PanelBottom, PanelLeft, PanelRight, Play, Plus,
-  Radar, Settings as SettingsIcon, Square, Trash2, X, Command, CheckCircle2, Info, Server,
+  Activity, AlertTriangle, Bot, Check, ChevronDown, CircleAlert, Command, FileCode2, FolderGit2, FolderOpen,
+  GitBranch, Globe, Info, Keyboard, LayoutDashboard, ListChecks, PanelBottom, PanelLeft, PanelRight, Play, Plus,
+  Radar, Server, Settings as SettingsIcon, Square, Trash2, WrapText, X, CheckCircle2, Columns2,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { registerRepo, selectRepo, setLanguage } from '../lib/actions';
+import { refreshRepoTelemetry, registerRepo, requestCloseTab, selectRepo, setLanguage } from '../lib/actions';
 import { LANGUAGES, useI18n } from '../lib/i18n';
-import { closeTab, dismissToast, openTab, setState, toast, useStore, type Activity as ActivityId } from '../lib/store';
-import type { AppStatus, LangPref } from '../lib/types';
+import { closeAllTabs, closeOtherTabs, dismissToast, openTab, setState, toast, useStore, type Activity as ActivityId } from '../lib/store';
+import type { LangPref } from '../lib/types';
+import { STATUS_COLOR } from '../lib/steps';
 import { Button, IconButton, Kbd, Spinner } from './ui';
 import { JobIcon } from './AiPanel';
 
@@ -23,14 +25,14 @@ export function TitleBar() {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-ink-1 pr-2 pl-3">
-      <div className="flex items-center gap-2 pr-2">
+      <div className="flex items-center gap-2 pr-1">
         <Logo />
         <span className="text-[12.5px] font-semibold tracking-tight">CC E2E Studio</span>
       </div>
       <div className="relative">
         <button type="button" onClick={() => setOpen(!open)} className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] hover:bg-ink-3">
           <FolderGit2 size={14} className="text-steel" />
-          <span className="max-w-[220px] truncate">{ws?.repo_name ?? t('chrome.selectRepo')}</span>
+          <span className="max-w-[200px] truncate">{ws?.repo_name ?? t('chrome.selectRepo')}</span>
           <ChevronDown size={12} className="text-mute" />
         </button>
         {open && (
@@ -59,8 +61,8 @@ export function TitleBar() {
       </div>
       {repo && <AppServerChip repo={repo} />}
       <div className="flex-1" />
-      <button type="button" onClick={() => setState({ palette: true })} className="flex h-7 w-72 items-center gap-2 rounded-md border border-line bg-ink-0 px-2 text-[12px] text-mute hover:border-line-strong">
-        <Command size={12} />{t('chrome.searchPalette')}<span className="ml-auto"><Kbd>⌘P</Kbd></span>
+      <button type="button" onClick={() => setState({ palette: true })} className="flex h-7 w-72 max-w-[34vw] items-center gap-2 rounded-md border border-line bg-ink-0 px-2.5 text-[12px] text-mute transition-colors hover:border-line-strong hover:text-fg-2">
+        <Command size={12} /><span className="truncate">{t('chrome.searchPalette')}</span><span className="ml-auto shrink-0"><Kbd>⌘P</Kbd></span>
       </button>
       <div className="flex-1" />
       <LanguageSwitcher />
@@ -108,7 +110,6 @@ function LanguageSwitcher() {
 }
 
 function Logo() {
-  // レールの意匠: 決定論（steel）と AI（ember）が 1 本の線で繋がる
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
       <rect x="7.5" y="1" width="3" height="16" rx="1.5" fill="#1d3a5e" />
@@ -123,16 +124,16 @@ function Logo() {
 function AppServerChip({ repo }: { repo: string }) {
   const { t } = useI18n();
   const ws = useStore((s) => s.ws);
-  const jobs = useStore((s) => s.jobs);
-  const [st, setSt] = useState<AppStatus | null>(null);
+  const st = useStore((s) => s.appStatus);
+  const jobsLen = useStore((s) => s.jobs.length);
   const [busy, setBusy] = useState(false);
-  const refresh = () => api.appStatus(repo).then(setSt).catch(() => {});
+  const refresh = () => api.appStatus(repo).then((appStatus) => setState({ appStatus })).catch(() => {});
   useEffect(() => {
     refresh();
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refresh, 6000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo, jobs.length]);
+  }, [repo, jobsLen]);
   const external = ws?.config.base_url;
   if (external) {
     return <span className="flex items-center gap-1.5 rounded-md px-2 text-[11.5px] text-mute" title={t('chrome.externalUrlHint')}><Server size={12} className="text-steel" />{external}</span>;
@@ -140,16 +141,16 @@ function AppServerChip({ repo }: { repo: string }) {
   const start = ws?.config.start ?? ws?.profile?.start;
   if (!start) return null;
   return (
-    <div className="flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[11.5px]">
-      <span className={`h-1.5 w-1.5 rounded-full ${st?.running ? 'bg-pass' : 'bg-mute'}`} />
+    <div className="flex items-center gap-1.5 rounded-md border border-line bg-ink-0/60 px-2 py-0.5 text-[11.5px]">
+      <span className={`h-1.5 w-1.5 rounded-full ${st?.running ? 'bg-pass shadow-[0_0_6px_var(--color-pass)]' : 'bg-mute'}`} />
       {st?.running ? (
         <>
           <a href={st.base_url ?? '#'} target="_blank" rel="noreferrer" className="font-mono text-fg-2 hover:text-steel">{st.base_url?.replace('http://', '')}</a>
-          <button type="button" title={t('chrome.stopApp')} onClick={async () => { await api.appStop(repo); refresh(); }} className="ml-1 text-mute hover:text-fail"><Square size={10} /></button>
+          <button type="button" title={t('chrome.stopApp')} onClick={async () => { await api.appStop(repo); refresh(); }} className="ml-0.5 text-mute hover:text-fail"><Square size={10} /></button>
         </>
       ) : (
         <button type="button" disabled={busy} title={start.command} className="flex items-center gap-1 text-mute hover:text-fg"
-          onClick={async () => { setBusy(true); try { await api.appStart(repo); } catch (e) { toast(String((e as Error).message), 'error'); } setBusy(false); refresh(); }}>
+          onClick={async () => { setBusy(true); try { await api.appStart(repo); } catch (e) { toast(String((e as Error).message), 'error'); } setBusy(false); refreshRepoTelemetry(repo); }}>
           {busy ? <Spinner size={10} /> : <Play size={10} />}{t('chrome.startApp')}
         </button>
       )}
@@ -166,7 +167,7 @@ export function ActivityBar() {
   const item = (id: ActivityId, icon: React.ReactNode, title: string, badge?: number) => (
     <button key={id} type="button" title={title} aria-label={title} aria-pressed={sidebar && activity === id}
       onClick={() => setState(activity === id && sidebar ? { sidebar: false } : { activity: id, sidebar: true })}
-      className={`relative flex h-11 w-11 items-center justify-center ${sidebar && activity === id ? 'text-fg' : 'text-mute hover:text-fg-2'}`}>
+      className={`relative flex h-11 w-11 items-center justify-center transition-colors ${sidebar && activity === id ? 'text-fg' : 'text-mute hover:text-fg-2'}`}>
       {sidebar && activity === id && <span className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full bg-steel" />}
       {icon}
       {!!badge && <span className="absolute top-1.5 right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ember px-0.5 text-[9px] font-bold text-ink-0">{badge}</span>}
@@ -179,6 +180,10 @@ export function ActivityBar() {
       {item('runs', <Activity size={18} />, t('chrome.activity.runs'))}
       {item('jobs', <Bot size={18} />, t('chrome.activity.jobs'), running)}
       <div className="flex-1" />
+      <button type="button" title={t('statusBar.shortcuts')} aria-label={t('statusBar.shortcuts')} onClick={() => setState({ shortcutsOpen: true })}
+        className="flex h-10 w-11 items-center justify-center text-mute hover:text-fg-2">
+        <Keyboard size={16} />
+      </button>
       {repo && (
         <button type="button" title={t('common.settings')} aria-label={t('common.settings')} onClick={() => openTab('settings', repo, t('tab.settings'))} className="flex h-11 w-11 items-center justify-center text-mute hover:text-fg-2">
           <SettingsIcon size={17} />
@@ -194,31 +199,153 @@ export function TabBar() {
   const active = useStore((s) => s.activeTab);
   const drafts = useStore((s) => s.drafts);
   const ws = useStore((s) => s.ws);
+  const live = useStore((s) => s.live);
+  const latest = useStore((s) => s.latestRunByFlow);
+  const runs = useStore((s) => s.runs);
+  const [ctx, setCtx] = useState<{ key: string; x: number; y: number } | null>(null);
   if (tabs.length === 0) return null;
+
   const tabTitle = (tab: (typeof tabs)[number]) => {
     if (tab.kind === 'settings') return t('tab.settings');
     if (tab.kind === 'overview') return ws?.repo_name || t('tab.overview');
     return tab.title;
   };
+  const tabIcon = (tab: (typeof tabs)[number]) => {
+    if (tab.kind === 'overview') return <LayoutDashboard size={12} className="shrink-0 text-steel" />;
+    if (tab.kind === 'settings') return <SettingsIcon size={12} className="shrink-0 text-mute" />;
+    if (tab.kind === 'run') return <Activity size={12} className="shrink-0 text-tide" />;
+    const liveRun = latest[tab.id] ? live[latest[tab.id]] : undefined;
+    const last = runs.find((r) => r.flow_id === tab.id);
+    const st = liveRun && (liveRun.status === 'running' || liveRun.status === 'queued') ? 'running' : liveRun?.status ?? last?.status;
+    if (st === 'running') return <Spinner size={11} className="shrink-0 text-ember" />;
+    if (st === 'passed' || st === 'failed' || st === 'error') {
+      return <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: STATUS_COLOR[st] }} />;
+    }
+    return <FileCode2 size={12} className="shrink-0 text-mute" />;
+  };
+
   return (
-    <div className="flex h-9 shrink-0 items-end overflow-x-auto border-b border-line bg-ink-1" role="tablist">
-      {tabs.map((tab) => {
-        const dirty = tab.kind === 'flow' && drafts[tab.id] !== undefined;
-        return (
-          <div key={tab.key} role="tab" aria-selected={active === tab.key}
-            className={`group flex h-9 max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 text-[12px] ${active === tab.key ? 'bg-ink-0 text-fg shadow-[inset_0_2px_0_var(--color-steel)]' : 'text-mute hover:text-fg-2'}`}
-            onClick={() => setState({ activeTab: tab.key })}
-            onAuxClick={(e) => e.button === 1 && closeTab(tab.key)}>
-            <span className="truncate">{tabTitle(tab)}</span>
-            <button type="button" aria-label={t('common.close')} onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
-              className={`flex h-4 w-4 items-center justify-center rounded hover:bg-ink-3 ${dirty ? '' : 'invisible group-hover:visible'}`}>
-              {dirty ? <span className="h-1.5 w-1.5 rounded-full bg-fg-2 group-hover:hidden" /> : null}
-              <X size={11} className={dirty ? 'hidden group-hover:block' : ''} />
-            </button>
+    <>
+      <div className="flex h-9 shrink-0 items-end overflow-x-auto border-b border-line bg-ink-1" role="tablist">
+        {tabs.map((tab) => {
+          const saved = tab.kind === 'flow' ? ws?.flows.find((f) => f.id === tab.id)?.text : undefined;
+          const dirty = tab.kind === 'flow' && drafts[tab.id] !== undefined && drafts[tab.id] !== saved;
+          return (
+            <div key={tab.key} role="tab" aria-selected={active === tab.key}
+              className={`group flex h-9 max-w-[230px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-2.5 text-[12px] transition-colors ${active === tab.key ? 'bg-ink-0 text-fg shadow-[inset_0_2px_0_var(--color-steel)]' : 'text-mute hover:bg-ink-2/60 hover:text-fg-2'}`}
+              onClick={() => setState({ activeTab: tab.key })}
+              onAuxClick={(e) => e.button === 1 && requestCloseTab(tab.key)}
+              onContextMenu={(e) => { e.preventDefault(); setCtx({ key: tab.key, x: e.clientX, y: e.clientY }); }}>
+              {tabIcon(tab)}
+              <span className="truncate">{tabTitle(tab)}</span>
+              <button type="button" aria-label={t('common.close')} onClick={(e) => { e.stopPropagation(); requestCloseTab(tab.key); }}
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-ink-3 ${dirty ? '' : 'invisible group-hover:visible'}`}>
+                {dirty ? <span className="h-1.5 w-1.5 rounded-full bg-ember group-hover:hidden" /> : null}
+                <X size={11} className={dirty ? 'hidden group-hover:block' : ''} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {ctx && (
+        <>
+          <div className="fixed inset-0 z-40" onMouseDown={() => setCtx(null)} onContextMenu={(e) => { e.preventDefault(); setCtx(null); }} />
+          <div role="menu" className="fixed z-50 w-48 rounded-lg border border-line-strong bg-ink-2 p-1 shadow-2xl shadow-black/40"
+            style={{ left: Math.min(ctx.x, window.innerWidth - 200), top: Math.min(ctx.y, window.innerHeight - 130) }}>
+            <button type="button" onClick={() => { const k = ctx.key; setCtx(null); requestCloseTab(k); }} className="flex w-full rounded px-2 py-1 text-left text-[12px] hover:bg-ink-3">{t('common.close')}</button>
+            <button type="button" onClick={() => { const k = ctx.key; setCtx(null); closeOtherTabs(k); }} className="flex w-full rounded px-2 py-1 text-left text-[12px] hover:bg-ink-3">{t('tab.closeOthers')}</button>
+            <button type="button" onClick={() => { setCtx(null); closeAllTabs(); }} className="flex w-full rounded px-2 py-1 text-left text-[12px] text-fail hover:bg-ink-3">{t('tab.closeAll')}</button>
           </div>
-        );
-      })}
-    </div>
+        </>
+      )}
+    </>
+  );
+}
+
+export function StatusBar() {
+  const { t } = useI18n();
+  const repo = useStore((s) => s.repo);
+  const ws = useStore((s) => s.ws);
+  const scan = useStore((s) => s.scan);
+  const runtime = useStore((s) => s.runtime);
+  const appStatus = useStore((s) => s.appStatus);
+  const activeTab = useStore((s) => s.activeTab);
+  const cursor = useStore((s) => s.editorCursor);
+  const wordWrap = useStore((s) => s.wordWrap);
+  const stepRailOpen = useStore((s) => s.stepRailOpen);
+
+  if (!repo || !ws) return null;
+
+  const activeFlowId = activeTab?.startsWith('flow:') ? activeTab.slice(5) : null;
+  const activeFlow = activeFlowId ? ws.flows.find((f) => f.id === activeFlowId) : null;
+  const diags = activeFlow?.health?.diagnostics ?? [];
+  const errCount = (activeFlow?.parse_error ? 1 : 0) + diags.filter((d) => d.severity === 'error').length;
+  const warnCount = diags.filter((d) => d.severity === 'warning').length;
+  const infoCount = diags.filter((d) => d.severity === 'info').length;
+  const rtReady = !!runtime?.runtime.ready && !!runtime?.claude.available;
+
+  return (
+    <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-line bg-ink-1 px-2.5 text-[11px] text-mute select-none">
+      {scan?.git.branch && (
+        <span className="flex items-center gap-1 text-fg-2">
+          <GitBranch size={11} className="text-steel" />
+          <span className="font-mono">{scan.git.branch}</span>
+          {scan.git.dirty && <span className="text-ember">*</span>}
+        </span>
+      )}
+      <button type="button" onClick={() => setState({ bottom: true, bottomTab: 'app' })}
+        className="flex items-center gap-1 rounded px-1 hover:bg-ink-2 hover:text-fg-2" title={t('chrome.bottom.appLogs')}>
+        <span className={`h-1.5 w-1.5 rounded-full ${appStatus?.running || ws.config.base_url ? 'bg-pass' : 'bg-mute'}`} />
+        <span>{ws.config.base_url ? ws.config.base_url.replace(/^https?:\/\//, '') : appStatus?.running ? t('statusBar.appRunning') : t('statusBar.appStopped')}</span>
+      </button>
+      {activeFlow && (
+        <span className="flex items-center gap-2">
+          <span className={`flex items-center gap-1 ${errCount > 0 ? 'text-fail' : ''}`}><CircleAlert size={11} />{errCount}</span>
+          <span className={`flex items-center gap-1 ${warnCount > 0 ? 'text-ember' : ''}`}><AlertTriangle size={11} />{warnCount}</span>
+          {infoCount > 0 && <span className="flex items-center gap-1 text-steel"><Info size={11} />{infoCount}</span>}
+        </span>
+      )}
+
+      <div className="flex-1" />
+
+      {activeFlowId && cursor && cursor.flowId === activeFlowId && (
+        <span className="flex items-center gap-2 font-mono text-fg-2">
+          <span>{t('statusBar.lineCol', { line: cursor.line, col: cursor.col })}</span>
+          {cursor.stepIndex !== null && <span className="rounded bg-ink-2 px-1 text-steel">{t('statusBar.step', { n: cursor.stepIndex + 1 })}</span>}
+        </span>
+      )}
+      {activeFlow?.health && (
+        <span className="font-mono text-fg-2" title={t('editor.determinismHint', { pct: activeFlow.health.determinism })}>
+          {t('editor.determinism')} <b className={activeFlow.health.determinism === 100 ? 'text-pass' : 'text-steel'}>{activeFlow.health.determinism}%</b>
+        </span>
+      )}
+      {activeFlowId && (
+        <>
+          <button type="button" onClick={() => setState({ wordWrap: !wordWrap })} title={t('statusBar.toggleWrap')}
+            className={`flex items-center gap-1 rounded px-1 hover:bg-ink-2 ${wordWrap ? 'text-steel' : 'text-mute'}`}>
+            <WrapText size={11} />
+            <span className="hidden sm:inline">{wordWrap ? t('statusBar.wrapOn') : t('statusBar.wrapOff')}</span>
+          </button>
+          <button type="button" onClick={() => setState({ stepRailOpen: !stepRailOpen })} title={t('statusBar.toggleRail')}
+            className={`flex items-center gap-1 rounded px-1 hover:bg-ink-2 ${stepRailOpen ? 'text-steel' : 'text-mute'}`}>
+            <Columns2 size={11} />
+            <span className="hidden md:inline">{t('editor.steps')}</span>
+          </button>
+        </>
+      )}
+      {runtime && (
+        <button type="button" onClick={() => openTab('settings', repo, t('tab.settings'))}
+          className="flex items-center gap-1 rounded px-1 hover:bg-ink-2 hover:text-fg-2"
+          title={rtReady ? t('statusBar.runtimeReady') : t('statusBar.runtimeMissing')}>
+          <span className={`h-1.5 w-1.5 rounded-full ${rtReady ? 'bg-pass' : 'bg-ember'}`} />
+          <span className="hidden lg:inline">{rtReady ? 'Claude + PW' : t('statusBar.runtimeMissing')}</span>
+        </button>
+      )}
+      <button type="button" onClick={() => setState({ shortcutsOpen: true })} title={t('statusBar.shortcuts')}
+        className="flex items-center gap-0.5 rounded px-1 hover:bg-ink-2 hover:text-fg-2">
+        <Keyboard size={11} />
+      </button>
+    </footer>
   );
 }
 
@@ -227,18 +354,18 @@ export function BottomPanel() {
   const repo = useStore((s) => s.repo);
   const jobs = useStore((s) => s.jobs).filter((j) => j.repo === repo && (j.kind === 'run' || j.kind === 'batch'));
   const tab = useStore((s) => s.bottomTab);
+  const app = useStore((s) => s.appStatus);
   const [sel, setSel] = useState<string | null>(null);
   const job = jobs.find((j) => j.id === sel) ?? jobs[0];
-  const [app, setApp] = useState<AppStatus | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (tab === 'app' && repo) api.appStatus(repo).then(setApp).catch(() => {});
+    if (tab === 'app' && repo) api.appStatus(repo).then((appStatus) => setState({ appStatus })).catch(() => {});
   }, [tab, repo, jobs.length]);
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [job?.logs.length]);
   return (
-    <div className="flex h-full min-h-0 flex-col border-t border-line bg-ink-1">
+    <div className="flex h-full min-h-0 flex-col bg-ink-1">
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line px-2">
         {(['activity', 'app'] as const).map((bt) => (
           <button key={bt} type="button" onClick={() => setState({ bottomTab: bt })} className={`rounded px-2 py-0.5 text-[12px] ${tab === bt ? 'bg-ink-3 text-fg' : 'text-mute hover:text-fg-2'}`}>
@@ -289,15 +416,16 @@ export function BottomPanel() {
 export function Toasts() {
   const toasts = useStore((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-96 flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed right-4 bottom-9 z-[60] flex w-96 flex-col gap-2" aria-live="polite">
       {toasts.map((item) => (
         <div key={item.id} className="pointer-events-auto flex items-start gap-2 rounded-lg border border-line-strong bg-ink-2 px-3 py-2 text-[12.5px] shadow-xl shadow-black/40">
           {item.kind === 'error' ? <CircleAlert size={14} className="mt-0.5 shrink-0 text-fail" /> : item.kind === 'success' ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-pass" /> : <Info size={14} className="mt-0.5 shrink-0 text-steel" />}
           <span className="min-w-0 flex-1 whitespace-pre-wrap">{item.text}</span>
           {item.action && (
             <button type="button" onClick={() => { dismissToast(item.id); item.action!.run(); }}
-              className="shrink-0 rounded px-1.5 font-semibold text-steel hover:bg-ink-3">{item.action.label}</button>
+              className="shrink-0 rounded bg-steel-dim px-2 py-0.5 text-[11.5px] font-semibold text-steel hover:brightness-125">{item.action.label}</button>
           )}
+          <button type="button" onClick={() => dismissToast(item.id)} className="mt-0.5 shrink-0 text-mute hover:text-fg"><X size={12} /></button>
         </div>
       ))}
     </div>
