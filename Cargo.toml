@@ -5,6 +5,7 @@ members = ["crates/e2e-core", "crates/e2e-runtime", "crates/e2e-studio"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"

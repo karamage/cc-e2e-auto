@@ -2,6 +2,7 @@
 name = "e2e-runtime"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 e2e-core = { path = "../e2e-core" }

@@ -99,3 +99,7 @@ GitHub Actions の例:
 `examples/demo-shop` は依存なしの小さな EC アプリ。`DEMO_BUG=1` で割引が二重に引かれる不具合を仕込めるので、トリアージを試せる。詳しくは [examples/demo-shop/README.md](examples/demo-shop/README.md)。
 
 設計の詳細は [docs/DESIGN.md](docs/DESIGN.md) を参照。
+
+## ライセンス
+
+MIT（[LICENSE](LICENSE)）
