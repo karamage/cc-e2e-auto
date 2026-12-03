@@ -1,0 +1,16 @@
+{
+  "base_url": null,
+  "start": {
+    "command": "PORT=$PORT node server.mjs",
+    "port": null,
+    "ready_path": "/",
+    "env": {},
+    "cwd": null
+  },
+  "headless": true,
+  "act_model": null,
+  "author_model": null,
+  "step_timeout_ms": 10000,
+  "max_act_rounds": 4,
+  "locale": null
+}

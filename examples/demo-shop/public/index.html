@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pocket Shop</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="top">
+    <a href="/" data-link class="brand">☕ Pocket Shop</a>
+    <nav aria-label="メインメニュー">
+      <a href="/" data-link>商品</a>
+      <a href="/cart" data-link>カート <span id="cart-count" aria-label="カートの商品数">0</span></a>
+      <a href="/settings" data-link>設定</a>
+      <span id="user-area"></span>
+    </nav>
+  </header>
+  <main id="app" tabindex="-1"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

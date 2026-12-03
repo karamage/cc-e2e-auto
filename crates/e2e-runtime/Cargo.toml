@@ -1,0 +1,19 @@
+[package]
+name = "e2e-runtime"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+e2e-core = { path = "../e2e-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

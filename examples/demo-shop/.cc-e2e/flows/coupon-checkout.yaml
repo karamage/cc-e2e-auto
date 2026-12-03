@@ -1,0 +1,20 @@
+title: クーポンを使って注文を完了する
+tags: [smoke]
+vars:
+  email: demo@example.com
+steps:
+  - open: /
+  - click: { role: button, name: カフェラテをカートに追加 }
+  - expect: { role: status, contains: カフェラテをカートに追加しました }
+  - act: クロワッサンも 1 つカートに入れる
+  - expect: { label: カートの商品数, hasText: "2" }
+  - open: /cart
+  - act: クーポンコード SAVE10 を適用する
+  - expect: { testId: total, hasText: "¥720" }
+  - click: レジに進む
+  - fill: { label: メールアドレス, value: "${email}" }
+  - fill: { label: パスワード, value: "${env.DEMO_PASSWORD}" }
+  - click: { role: button, name: ログインする }
+  - expect: { url: /checkout }
+  - act: お届け先にテスト太郎、123-4567、東京都千代田区1-1 を入力し、利用規約に同意して注文を確定する
+  - assert: 注文完了画面に注文番号が表示されている

@@ -1,0 +1,21 @@
+title: ログインの失敗とバリデーションのエラーを確認する
+description: 未入力のまま送信したときのクライアント側エラーと、誤ったパスワードでのサーバー側エラー（401）がそれぞれ表示され、ログイン画面に留まることを確かめる。
+tags: [auth, negative]
+priority: high
+vars:
+  email: demo@example.com
+  wrongPassword: wrong-password-123
+steps:
+  - open: /login
+  - expect: { role: heading, name: ログイン }
+  - click: { role: button, name: ログインする }
+  - expect: { role: alert, hasText: メールアドレスとパスワードを入力してください }
+  - expect: { url: /login }
+  - fill: { label: メールアドレス, value: "${email}" }
+  - fill: { label: パスワード, value: "${wrongPassword}" }
+  - expect: { label: メールアドレス, value: "${email}" }
+  - click: { role: button, name: ログインする }
+  - expect: { role: alert, hasText: メールアドレスまたはパスワードが違います }
+  - expect: { url: /login }
+  - expect: { role: heading, name: ログイン }
+  - expect: { role: link, name: ログイン }

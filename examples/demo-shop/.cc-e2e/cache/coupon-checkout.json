@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "flow_id": "coupon-checkout",
+  "entries": {
+    "b11868bf6ad4239992b5": {
+      "instruction": "お届け先にテスト太郎、123-4567、東京都千代田区1-1 を入力し、利用規約に同意して注文を確定する",
+      "steps": [
+        {
+          "kind": "fill",
+          "target": {
+            "role": "textbox",
+            "name": "お名前"
+          },
+          "value": "テスト太郎"
+        },
+        {
+          "kind": "fill",
+          "target": {
+            "role": "textbox",
+            "name": "郵便番号"
+          },
+          "value": "123-4567"
+        },
+        {
+          "kind": "fill",
+          "target": {
+            "role": "textbox",
+            "name": "住所"
+          },
+          "value": "東京都千代田区1-1"
+        },
+        {
+          "kind": "check",
+          "target": {
+            "role": "checkbox",
+            "name": "利用規約に同意する"
+          }
+        },
+        {
+          "kind": "click",
+          "target": {
+            "role": "button",
+            "name": "注文を確定する"
+          }
+        }
+      ],
+      "recorded_at": "2026-12-03T05:09:24.789504+00:00",
+      "model": "claude-sonnet-5-5",
+      "url_path": "/checkout",
+      "hits": 0
+    },
+    "bafda0178b4ccf526bf5": {
+      "instruction": "クーポンコード SAVE10 を適用する",
+      "steps": [
+        {
+          "kind": "fill",
+          "target": {
+            "role": "textbox",
+            "name": "クーポンコード"
+          },
+          "value": "SAVE10"
+        },
+        {
+          "kind": "click",
+          "target": {
+            "role": "button",
+            "name": "適用"
+          }
+        }
+      ],
+      "recorded_at": "2026-12-03T05:36:07.698629+00:00",
+      "model": "claude-sonnet-5-5",
+      "url_path": "/cart",
+      "hits": 0
+    },
+    "d0f7bf9cb948e67f1011": {
+      "instruction": "クロワッサンも 1 つカートに入れる",
+      "steps": [
+        {
+          "kind": "click",
+          "target": {
+            "role": "button",
+            "name": "クロワッサンをカートに追加"
+          }
+        }
+      ],
+      "recorded_at": "2026-12-03T05:09:09.876461+00:00",
+      "model": "claude-sonnet-5-5",
+      "url_path": "/",
+      "hits": 0
+    }
+  }
+}

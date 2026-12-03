@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+/* CC E2E Studio のトークン。色は意味に割り当てる:
+   steel = 決定論、ember = AI、tide = キャッシュ再生、pass / fail = 結果 */
+@theme {
+  --color-ink-0: #0d1220;
+  --color-ink-1: #121a2b;
+  --color-ink-2: #18223a;
+  --color-ink-3: #202c47;
+  --color-line: #26324a;
+  --color-line-strong: #34425f;
+  --color-fg: #dbe3f2;
+  --color-fg-2: #a7b2c9;
+  --color-mute: #7c88a3;
+  --color-steel: #5fb3ff;
+  --color-steel-dim: #1d3a5e;
+  --color-ember: #ffb547;
+  --color-ember-dim: #4a3516;
+  --color-tide: #3dd6c6;
+  --color-tide-dim: #123f45;
+  --color-orchid: #b794ff;
+  --color-pass: #4fd18b;
+  --color-fail: #ff6b6b;
+  --color-fail-dim: #4a1f27;
+  --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-ink-0);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+* { box-sizing: border-box; }
+::selection { background: #2b4a7a; }
+:focus-visible { outline: 2px solid var(--color-steel); outline-offset: 1px; border-radius: 4px; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #26324a; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #34425f; background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* CodeMirror */
+.cm-editor { height: 100%; font-size: 13px; background: transparent; }
+.cm-editor .cm-scroller { font-family: var(--font-mono); line-height: 1.65; }
+.cm-editor.cm-focused { outline: none; }
+.cm-gutters { background: var(--color-ink-0) !important; border-right: 1px solid var(--color-line) !important; color: #4d5a77 !important; }
+.cm-activeLineGutter { background: transparent !important; color: var(--color-fg-2) !important; }
+.cm-activeLine { background: rgba(95, 179, 255, .045) !important; }
+.cm-cursor { border-left-color: var(--color-steel) !important; }
+.cm-selectionBackground, .cm-focused .cm-selectionBackground { background: #23406a !important; }
+.cm-tooltip { background: var(--color-ink-2) !important; border: 1px solid var(--color-line-strong) !important; border-radius: 6px; color: var(--color-fg); }
+.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--color-steel-dim) !important; color: var(--color-fg) !important; }
+.cm-diagnostic { padding: 4px 8px; }
+.cm-diagnostic-error { border-left-color: var(--color-fail) !important; }
+.cm-diagnostic-warning { border-left-color: var(--color-ember) !important; }
+.cm-diagnostic-info { border-left-color: var(--color-steel) !important; }
+.cm-step-gutter { width: 16px; }
+.cm-step-marker { display: block; width: 8px; height: 8px; border-radius: 50%; margin: 7px 4px 0; }
+.cm-step-running { animation: pulse 1s ease-in-out infinite; }
+.cm-line-running { background: rgba(255, 181, 71, .07); }
+.cm-line-failed { background: rgba(255, 107, 107, .08); }
+.cm-line-focus { background: rgba(95, 179, 255, .12); transition: background .6s; }
+.cm-panels { background: var(--color-ink-1) !important; border-color: var(--color-line) !important; }
+.cm-searchMatch { background: rgba(255, 181, 71, .25) !important; }
+
+@keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+@keyframes spin { to { transform: rotate(360deg) } }
+.spin { animation: spin 1s linear infinite; }
+@keyframes rail-flow { from { background-position: 0 0 } to { background-position: 0 24px } }
+.rail-running { background-image: repeating-linear-gradient(180deg, var(--color-ember) 0 6px, transparent 6px 12px); background-size: 100% 24px; animation: rail-flow .8s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .spin, .cm-step-running, .rail-running { animation: none; }
+}

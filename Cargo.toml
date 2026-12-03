@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = ["crates/e2e-core", "crates/e2e-runtime", "crates/e2e-studio"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+ignore = "0.4"
+similar = "2"
+sha2 = "0.10"
+dirs = "5"
+tempfile = "3"
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+rust-embed = "8"
+mime_guess = "2"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tao = "0.34"
+wry = "0.53"
+rfd = "0.15"
+muda = "0.20"
+open = "5"
+futures-util = "0.3"
+notify = "8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2
