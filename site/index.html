@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC E2E Studio — Write E2E tests in plain language. Replay them with zero AI calls.</title>
+<meta name="description" content="A local-first, AI-native IDE for end-to-end testing. Claude Code resolves plain-language steps into Playwright actions once; every later run replays deterministically with zero model calls.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="CC E2E Studio">
+<meta property="og:description" content="Write E2E tests in plain language. Replay them with zero AI calls.">
+<meta property="og:image" content="https://karamage.github.io/cc-e2e-auto/assets/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+  // 保存済みの選択 → ブラウザの言語の順で決める。描画前に当てて表示のちらつきを防ぐ
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("cc-e2e-lang"); } catch (e) {}
+    var lang = saved || ((navigator.language || "").toLowerCase().indexOf("ja") === 0 ? "ja" : "en");
+    document.documentElement.setAttribute("data-lang", lang);
+    document.documentElement.setAttribute("lang", lang);
+  })();
+</script>
+<style>
+  :root {
+    --ink-0: #0d1220; --ink-1: #121a2b; --ink-2: #18223a; --ink-3: #202c47;
+    --line: #26324a; --line-strong: #34425f;
+    --fg: #dbe3f2; --fg-2: #a7b2c9; --mute: #7c88a3;
+    --steel: #5fb3ff; --steel-dim: #1d3a5e;
+    --ember: #ffb547; --ember-dim: #4a3516;
+    --tide: #3dd6c6; --tide-dim: #123f45;
+    --orchid: #b794ff; --orchid-dim: #33285a;
+    --pass: #4fd18b; --fail: #ff6b6b;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--ink-0); color: var(--fg); font-family: var(--sans); line-height: 1.65; -webkit-font-smoothing: antialiased; }
+  html[data-lang="en"] [data-l="ja"], html[data-lang="ja"] [data-l="en"] { display: none !important; }
+  a { color: var(--steel); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: .88em; background: var(--ink-2); border: 1px solid var(--line); padding: .05em .35em; border-radius: 4px; }
+  :focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  /* header */
+  header.top { position: sticky; top: 0; z-index: 10; background: rgba(13,18,32,.82); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  header.top .wrap { display: flex; align-items: center; gap: 20px; height: 56px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--fg); font-weight: 650; letter-spacing: .01em; }
+  .brand img { width: 26px; height: 26px; }
+  .brand:hover { text-decoration: none; }
+  nav.links { display: flex; gap: 18px; margin-left: auto; font-size: 14px; }
+  nav.links a { color: var(--fg-2); }
+  nav.links a:hover { color: var(--fg); text-decoration: none; }
+  .lang { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .lang button { background: none; border: 0; color: var(--mute); font: 600 12px var(--sans); padding: 4px 10px; cursor: pointer; }
+  html[data-lang="en"] .lang [data-set="en"], html[data-lang="ja"] .lang [data-set="ja"] { background: var(--ink-3); color: var(--fg); }
+
+  /* hero */
+  .hero { padding: 88px 0 40px; text-align: center; position: relative; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: -40% -10% auto; height: 640px; background:
+      radial-gradient(420px 260px at 30% 40%, rgba(95,179,255,.14), transparent 70%),
+      radial-gradient(380px 240px at 70% 35%, rgba(255,181,71,.10), transparent 70%),
+      radial-gradient(420px 260px at 50% 70%, rgba(61,214,198,.10), transparent 70%);
+    pointer-events: none; }
+  .hero > * { position: relative; }
+  .hero img.logo { width: 96px; height: 96px; filter: drop-shadow(0 12px 32px rgba(0,0,0,.5)); }
+  .hero h1 { font-size: clamp(34px, 5.2vw, 58px); line-height: 1.12; letter-spacing: -.02em; margin: 22px auto 18px; max-width: 900px; font-weight: 750; }
+  .hero h1 .ai { color: var(--ember); }
+  .hero h1 .zero { color: var(--tide); }
+  .hero p.lead { font-size: clamp(16px, 1.6vw, 19px); color: var(--fg-2); max-width: 760px; margin: 0 auto; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 32px 0 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 8px; font-weight: 600; font-size: 15px; border: 1px solid var(--line-strong); color: var(--fg); background: var(--ink-2); }
+  .btn:hover { text-decoration: none; border-color: var(--steel); }
+  .btn.primary { background: var(--steel); border-color: var(--steel); color: #06101f; }
+  .btn.primary:hover { background: #82c4ff; }
+  .btn svg { width: 18px; height: 18px; }
+  .meta { color: var(--mute); font-size: 13px; }
+  .shot { margin: 48px auto 0; max-width: 1080px; border-radius: 12px; border: 1px solid var(--line-strong); overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.55); background: var(--ink-1); }
+  .shot img { display: block; width: 100%; height: auto; }
+
+  /* sections */
+  section { padding: 88px 0; border-top: 1px solid var(--line); }
+  .eyebrow { font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); margin-bottom: 10px; }
+  h1, h2, h3, h4 { text-wrap: balance; word-break: auto-phrase; }
+  h2 { font-size: clamp(26px, 3.2vw, 38px); line-height: 1.2; letter-spacing: -.015em; margin: 0 0 16px; }
+  .sub { color: var(--fg-2); max-width: 720px; margin: 0 0 40px; font-size: 17px; }
+
+  /* replay demo — the signature block */
+  .replay { display: grid; grid-template-columns: 1.15fr 1fr; gap: 28px; align-items: start; }
+  .runs { display: inline-flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--ink-1); margin-bottom: 16px; }
+  .runs button { border: 0; background: none; color: var(--fg-2); font: 600 13px var(--sans); padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+  .runs button[aria-pressed="true"] { background: var(--ink-3); color: var(--fg); }
+  .replay > *, .feature > *, .qs > * { min-width: 0; }
+  .editor { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--ink-1); overflow: hidden; font: 13.5px/1.9 var(--mono); }
+  .editor .bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--mute); font-size: 12px; }
+  .editor .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); display: inline-block; }
+  .editor ol { list-style: none; margin: 0; padding: 10px 0; }
+  .editor li { display: grid; grid-template-columns: 4px 36px 1fr auto; align-items: center; gap: 0 10px; padding-right: 14px; transition: background .25s; }
+  .editor li .rail { align-self: stretch; background: transparent; transition: background .25s; }
+  .editor li .n { color: #4d5a77; text-align: right; font-size: 12px; }
+  .editor li .k { color: var(--orchid); }
+  .editor li .s { color: #c6d3ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .editor li .tag { font: 600 10.5px var(--sans); letter-spacing: .04em; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
+  .editor li[data-c="steel"] .rail { background: var(--steel); }
+  .editor li[data-c="steel"] .tag { color: var(--steel); background: var(--steel-dim); }
+  .editor li[data-c="ember"] .rail { background: var(--ember); }
+  .editor li[data-c="ember"] .tag { color: var(--ember); background: var(--ember-dim); }
+  .editor li[data-c="ember"] { background: rgba(255,181,71,.05); }
+  .editor li[data-c="tide"] .rail { background: var(--tide); }
+  .editor li[data-c="tide"] .tag { color: var(--tide); background: var(--tide-dim); }
+  .editor li[data-c="orchid"] .rail { background: var(--orchid); }
+  .editor li[data-c="orchid"] .tag { color: var(--orchid); background: var(--orchid-dim); }
+  .editor .foot { display: flex; gap: 18px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); font: 12px var(--sans); color: var(--fg-2); }
+  .editor .foot b { font-family: var(--mono); font-weight: 600; }
+  .legend { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+  .legend li { display: grid; grid-template-columns: 14px 1fr; gap: 14px; align-items: start; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--ink-1); }
+  .legend .dot { width: 14px; height: 14px; border-radius: 4px; margin-top: 4px; }
+  .legend b { display: block; margin-bottom: 2px; }
+  .legend span { color: var(--fg-2); font-size: 14.5px; }
+  .note { color: var(--mute); font-size: 13.5px; margin-top: 16px; }
+
+  /* features */
+  .feature { display: grid; grid-template-columns: 1fr 1.35fr; gap: 48px; align-items: center; margin-bottom: 88px; }
+  .feature:last-child { margin-bottom: 0; }
+  .feature.flip > :first-child { order: 2; }
+  .feature h3 { font-size: 24px; margin: 0 0 12px; letter-spacing: -.01em; }
+  .feature p { color: var(--fg-2); margin: 0 0 12px; }
+  .feature ul { margin: 0; padding-left: 1.1em; color: var(--fg-2); }
+  .feature ul li { margin: 6px 0; }
+  .feature figure { margin: 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-strong); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+  .feature figure img { display: block; width: 100%; height: auto; }
+  .pill { display: inline-block; font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; margin-bottom: 12px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .card { padding: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--ink-1); }
+  .card h4 { margin: 0 0 8px; font-size: 16px; }
+  .card p { margin: 0; color: var(--fg-2); font-size: 14.5px; }
+
+  /* table */
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 14.5px; }
+  th, td { text-align: left; padding: 14px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  thead th { background: var(--ink-2); font-weight: 650; color: var(--fg); }
+  tbody th { color: var(--fg-2); font-weight: 600; white-space: nowrap; }
+  td { color: var(--fg-2); }
+  td.us { color: var(--fg); background: rgba(95,179,255,.05); }
+  thead th.us { color: var(--steel); }
+
+  /* quick start */
+  .qs { display: grid; grid-template-columns: 1fr 1.4fr; gap: 40px; }
+  .qs ul { padding-left: 1.1em; color: var(--fg-2); margin: 0; }
+  .qs li { margin: 8px 0; }
+  pre { margin: 0; background: var(--ink-1); border: 1px solid var(--line-strong); border-radius: 10px; padding: 18px 20px; overflow-x: auto; font: 13.5px/1.75 var(--mono); color: #c6d3ea; }
+  pre .c { color: #5f6c88; }
+  pre .p { color: var(--steel); user-select: none; }
+  .copy-wrap { position: relative; }
+  .copy { position: absolute; top: 10px; right: 10px; background: var(--ink-3); border: 1px solid var(--line-strong); color: var(--fg-2); font: 600 12px var(--sans); padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  .copy:hover { color: var(--fg); }
+
+  /* security */
+  .sec { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+
+  footer { border-top: 1px solid var(--line); padding: 48px 0 64px; color: var(--mute); font-size: 13.5px; }
+  footer .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
+  footer .row a { color: var(--fg-2); }
+  .final { text-align: center; }
+  .final h2 { margin-bottom: 12px; }
+
+  @media (max-width: 900px) {
+    nav.links a.opt { display: none; }
+    .replay, .feature, .qs { grid-template-columns: 1fr; gap: 28px; }
+    .feature.flip > :first-child { order: 0; }
+    .grid4 { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 560px) {
+    .grid4 { grid-template-columns: 1fr; }
+    .editor li { grid-template-columns: 4px 24px 1fr; }
+    .editor li .tag { display: none; }
+    .runs button { padding: 7px 9px; font-size: 12px; white-space: nowrap; }
+    section { padding: 64px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="favicon.svg" alt="" width="26" height="26">CC E2E Studio</a>
+    <nav class="links" aria-label="Sections">
+      <a class="opt" href="#replay"><span data-l="en">How it works</span><span data-l="ja">しくみ</span></a>
+      <a class="opt" href="#features"><span data-l="en">Features</span><span data-l="ja">できること</span></a>
+      <a class="opt" href="#start"><span data-l="en">Quick start</span><span data-l="ja">はじめかた</span></a>
+      <a href="https://github.com/karamage/cc-e2e-auto">GitHub</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-set="en">EN</button>
+      <button type="button" data-set="ja">日本語</button>
+    </div>
+  </div>
+</header>
+
+<main>
+<div class="hero">
+  <div class="wrap">
+    <img class="logo" src="assets/AppIcon.png" alt="CC E2E Studio logo" width="96" height="96">
+    <h1>
+      <span data-l="en">Write E2E tests in plain language.<br>Replay them with <span class="zero">zero AI calls</span>.</span>
+      <span data-l="ja">E2E テストは日本語で書く。<br>CI では <span class="zero">AI を一度も呼ばずに</span>回す。</span>
+    </h1>
+    <p class="lead">
+      <span data-l="en">A local-first, AI-native IDE for end-to-end testing. Claude Code resolves each plain-language step into Playwright actions <strong>once</strong>. Only actions that pass the next assertion are recorded, and every later run replays them deterministically.</span>
+      <span data-l="ja">ローカルで動く、E2E テスト専用の AI IDE です。日本語で書いた手順を Claude Code が<strong>初回だけ</strong> Playwright の操作に解決し、直後の検証が通った操作だけを記録します。2 回目からはその記録を決定論的に再生します。</span>
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/karamage/cc-e2e-auto">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span data-l="en">View on GitHub</span><span data-l="ja">GitHub で見る</span>
+      </a>
+      <a class="btn" href="#start"><span data-l="en">Quick start</span><span data-l="ja">はじめかた</span></a>
+    </div>
+    <div class="meta">macOS 13+ · Rust + React · Playwright · Claude Code · MIT</div>
+    <div class="shot">
+      <img src="assets/eyecatch.png" width="2560" height="1280"
+        alt="CC E2E Studio flow editor: YAML on the left and a color-coded step rail showing deterministic, AI-recorded and cache-replayed steps">
+    </div>
+  </div>
+</div>
+
+<section id="replay">
+  <div class="wrap">
+    <div class="eyebrow"><span data-l="en">Replay cache</span><span data-l="ja">リプレイキャッシュ</span></div>
+    <h2>
+      <span data-l="en">AI writes the test once. CI replays it forever.</span>
+      <span data-l="ja">AI が解決するのは初回だけ。あとは記録を再生する。</span>
+    </h2>
+    <p class="sub">
+      <span data-l="en">Letting an LLM click through your app on every CI run is slow, costly and non-deterministic. CC E2E Studio splits the work: AI for authoring, healing and diagnosis &mdash; deterministic replay for execution. Toggle the runs below.</span>
+      <span data-l="ja">CI のたびに LLM にアプリを操作させると、遅く、お金がかかり、結果も揃いません。CC E2E Studio は役割を分けます。書く・直す・失敗を調べるのは AI、実行するのは決定論的な再生です。下のボタンで実行を切り替えてみてください。</span>
+    </p>
+    <div class="replay">
+      <div>
+        <div class="runs" role="group" aria-label="Run">
+          <button type="button" data-run="1" aria-pressed="true"><span data-l="en">Run 1 · authoring</span><span data-l="ja">1 回目・作成</span></button>
+          <button type="button" data-run="2" aria-pressed="false"><span data-l="en">Run 2+ · replay</span><span data-l="ja">2 回目以降・再生</span></button>
+          <button type="button" data-run="s" aria-pressed="false"><span data-l="en">CI · --strict</span><span data-l="ja">CI・--strict</span></button>
+        </div>
+        <div class="editor" aria-live="polite">
+          <div class="bar"><i></i><i></i><i></i>&nbsp; .cc-e2e/flows/checkout.yaml</div>
+          <ol id="flow"></ol>
+          <div class="foot" id="flow-foot"></div>
+        </div>
+      </div>
+      <ul class="legend">
+        <li><span class="dot" style="background:var(--steel)"></span><div><b><span data-l="en">Steel — deterministic</span><span data-l="ja">steel — 決定論</span></b><span data-l="en">Plain <code>click</code> / <code>fill</code> / <code>expect</code> steps. Always run as written.</span><span data-l="ja"><code>click</code> / <code>fill</code> / <code>expect</code> などの普通のステップ。書いたとおりに動きます。</span></div></li>
+        <li><span class="dot" style="background:var(--ember)"></span><div><b><span data-l="en">Ember — AI resolves</span><span data-l="ja">ember — AI が解決</span></b><span data-l="en">Claude reads the accessibility tree and a screenshot and turns an <code>act</code> into concrete steps.</span><span data-l="ja">Claude がアクセシビリティツリーとスクリーンショットを見て、<code>act</code> を具体的な操作に変えます。</span></div></li>
+        <li><span class="dot" style="background:var(--tide)"></span><div><b><span data-l="en">Tide — replayed from recording</span><span data-l="ja">tide — 記録から再生</span></b><span data-l="en">Saved only after the next check passed, so the cache never stores a guess. No model, no tokens.</span><span data-l="ja">直後の検証が通ってから保存した記録なので、推測は残りません。モデルもトークンも使いません。</span></div></li>
+        <li><span class="dot" style="background:var(--orchid)"></span><div><b><span data-l="en">Orchid — AI judges</span><span data-l="ja">orchid — AI が判定</span></b><span data-l="en">A natural-language <code>assert</code>. <em>Harden</em> pins it into a deterministic <code>expect</code>.</span><span data-l="ja">自然言語の <code>assert</code>。<em>Harden</em> で決定論的な <code>expect</code> に固定できます。</span></div></li>
+      </ul>
+    </div>
+    <p class="note">
+      <span data-l="en">UI changed? Only the broken <code>act</code> is handed back to AI and re-recorded (self-healing). <code>--strict</code> refuses the handoff and fails instead.</span>
+      <span data-l="ja">UI が変わったら、壊れた <code>act</code> だけを AI に引き継いで記録し直します（自己修復）。<code>--strict</code> では引き継がずに失敗させます。</span>
+    </p>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="eyebrow"><span data-l="en">Features</span><span data-l="ja">できること</span></div>
+    <h2 style="margin-bottom:56px"><span data-l="en">AI where it helps. Determinism where it counts.</span><span data-l="ja">AI は役に立つところに、決定論は肝心なところに。</span></h2>
+
+    <div class="feature">
+      <div>
+        <span class="pill" style="color:var(--steel);background:var(--steel-dim)">Flow DSL</span>
+        <h3><span data-l="en">Hybrid flows</span><span data-l="ja">自然言語と決定論ステップを混ぜたフロー</span></h3>
+        <p><span data-l="en">Mix plain-language <code>act</code> and <code>assert</code> with deterministic <code>click</code> / <code>fill</code> / <code>expect</code> in one YAML file that lives in your repo and gets reviewed as a diff.</span><span data-l="ja">自然言語の <code>act</code> / <code>assert</code> と、決定論的な <code>click</code> / <code>fill</code> / <code>expect</code> を 1 つの YAML に混ぜて書けます。ファイルはリポジトリに置き、差分でレビューします。</span></p>
+        <ul>
+          <li><span data-l="en">The step rail shows which steps were deterministic, AI-resolved, replayed and AI-judged.</span><span data-l="ja">ステップレールで、決定論・AI 解決・再生・AI 判定の区別がひと目でわかります。</span></li>
+          <li><span data-l="en">Per-step screenshots and the exact cost of every AI call.</span><span data-l="ja">ステップごとのスクリーンショットと、AI 呼び出しごとの費用を表示します。</span></li>
+        </ul>
+      </div>
+      <figure><img src="assets/flow.png" width="2160" height="1350" loading="lazy" alt="Flow editor with YAML on the left and the color-coded step rail with per-step screenshots on the right"></figure>
+    </div>
+
+    <div class="feature flip">
+      <div>
+        <span class="pill" style="color:var(--orchid);background:var(--orchid-dim)">Triage</span>
+        <h3><span data-l="en">AI failure triage with evidence</span><span data-l="ja">根拠つきの AI トリアージ</span></h3>
+        <p><span data-l="en">When a run fails, Claude reads the screenshot, accessibility tree, console log and <strong>your source code</strong>, then classifies it as <em>test bug</em>, <em>app bug</em>, <em>flaky</em> or <em>environment</em>.</span><span data-l="ja">実行が失敗すると、Claude がスクリーンショット、アクセシビリティツリー、コンソールログ、<strong>対象リポジトリのソースコード</strong>を読み、<em>テスト不備・アプリ不具合・不安定・環境</em>のどれかを判定します。</span></p>
+        <ul>
+          <li><span data-l="en">Test bug → a fixed flow as a diff.</span><span data-l="ja">テスト不備なら、修正したフローを差分で返します。</span></li>
+          <li><span data-l="en">App bug → a ready-to-paste bug report with <code>file:line</code> evidence.</span><span data-l="ja">アプリ不具合なら、<code>ファイル:行</code> の根拠つきの不具合報告を出します。</span></li>
+        </ul>
+      </div>
+      <figure><img src="assets/triage.png" width="2160" height="1350" loading="lazy" alt="A failed run triaged as an app bug: the coupon discount is subtracted twice, traced to public/app.js:178"></figure>
+    </div>
+
+    <div class="feature">
+      <div>
+        <span class="pill" style="color:var(--tide);background:var(--tide-dim)">Coverage</span>
+        <h3><span data-l="en">Repository analysis &amp; journey coverage</span><span data-l="ja">リポジトリ解析とジャーニーのカバレッジ</span></h3>
+        <p><span data-l="en">Point it at any cloned repo. Claude reads the source and lists screens, prioritized user journeys worth protecting, the start command and the auth scheme.</span><span data-l="ja">git clone したリポジトリを登録すると、Claude がソースを読んで、画面、優先度つきの守るべきユーザージャーニー、起動コマンド、認証方式を洗い出します。</span></p>
+        <ul>
+          <li><span data-l="en">One click writes a flow using the actual labels from your source.</span><span data-l="ja">ワンクリックで、ソースにある実際の文言を使ったフローを書きます。</span></li>
+          <li><span data-l="en">A second Claude reviews it critically and returns an improved diff.</span><span data-l="ja">別の Claude が批判的にレビューし、直した版を差分で返します。</span></li>
+        </ul>
+      </div>
+      <figure><img src="assets/coverage.png" width="2160" height="1350" loading="lazy" alt="Coverage sidebar listing AI-discovered user journeys with priority badges next to the project overview"></figure>
+    </div>
+
+    <div class="grid4">
+      <div class="card"><h4>⌘K AI edit</h4><p><span data-l="en">Describe a change in the editor and get it back as a diff.</span><span data-l="ja">エディタで変更を頼むと、差分で返ってきます。</span></p></div>
+      <div class="card"><h4>Harden</h4><p><span data-l="en">Pin a natural-language <code>assert</code> into a deterministic <code>expect</code>.</span><span data-l="ja">自然言語の <code>assert</code> を決定論的な <code>expect</code> に固定します。</span></p></div>
+      <div class="card"><h4>Lint</h4><p><span data-l="en">Missing assertions, fixed waits, brittle selectors, hardcoded passwords.</span><span data-l="ja">検証の欠落、固定時間の wait、壊れやすいセレクタ、直書きのパスワードを指摘します。</span></p></div>
+      <div class="card"><h4>Export</h4><p><span data-l="en">Every flow becomes a plain Playwright spec. No lock-in.</span><span data-l="ja">どのフローも素の Playwright spec に書き出せます。特定のツールに縛られません。</span></p></div>
+    </div>
+  </div>
+</section>
+
+<section id="compare">
+  <div class="wrap">
+    <div class="eyebrow"><span data-l="en">Comparison</span><span data-l="ja">比較</span></div>
+    <h2><span data-l="en">How it differs</span><span data-l="ja">ほかのやり方との違い</span></h2>
+    <p class="sub"><span data-l="en">The other columns describe typical workflows; individual tools differ.</span><span data-l="ja">右 2 列は典型的な使い方を書いたもので、個々のツールによって違います。</span></p>
+    <div class="tbl">
+      <table>
+        <thead><tr>
+          <th></th>
+          <th class="us">CC E2E Studio</th>
+          <th><span data-l="en">Hand-written Playwright / Cypress</span><span data-l="ja">Playwright / Cypress を手書き</span></th>
+          <th><span data-l="en">“AI drives the browser every run”</span><span data-l="ja">毎回 AI がブラウザを操作するツール</span></th>
+        </tr></thead>
+        <tbody>
+          <tr><th><span data-l="en">CI run</span><span data-l="ja">CI での実行</span></th>
+            <td class="us"><span data-l="en"><strong>Deterministic replay, zero model calls</strong></span><span data-l="ja"><strong>決定論的な再生。モデル呼び出しはゼロ</strong></span></td>
+            <td><span data-l="en">Deterministic</span><span data-l="ja">決定論的</span></td>
+            <td><span data-l="en">LLM call per step, per run</span><span data-l="ja">実行のたび、ステップごとに LLM を呼ぶ</span></td></tr>
+          <tr><th><span data-l="en">UI changes</span><span data-l="ja">UI が変わったとき</span></th>
+            <td class="us"><span data-l="en">Only the broken <code>act</code> is re-recorded</span><span data-l="ja">壊れた <code>act</code> だけを記録し直す</span></td>
+            <td><span data-l="en">Tests break, fix by hand</span><span data-l="ja">テストが壊れ、手で直す</span></td>
+            <td><span data-l="en">Re-prompted every run</span><span data-l="ja">毎回プロンプトから解決する</span></td></tr>
+          <tr><th><span data-l="en">Failed test</span><span data-l="ja">テストが落ちたとき</span></th>
+            <td class="us"><span data-l="en"><strong>AI triage</strong> with <code>file:line</code> evidence</span><span data-l="ja"><code>ファイル:行</code> の根拠つきで <strong>AI がトリアージ</strong></span></td>
+            <td><span data-l="en">Read the trace yourself</span><span data-l="ja">トレースを自分で読む</span></td>
+            <td><span data-l="en">Varies</span><span data-l="ja">ツールによる</span></td></tr>
+          <tr><th><span data-l="en">Where tests live</span><span data-l="ja">テストの置き場所</span></th>
+            <td class="us"><span data-l="en">YAML in your repo; exports to Playwright</span><span data-l="ja">リポジトリ内の YAML。Playwright に書き出せる</span></td>
+            <td><span data-l="en">Your repo</span><span data-l="ja">リポジトリ</span></td>
+            <td><span data-l="en">Often a vendor cloud</span><span data-l="ja">ベンダーのクラウドが多い</span></td></tr>
+          <tr><th><span data-l="en">AI permissions</span><span data-l="ja">AI の権限</span></th>
+            <td class="us"><span data-l="en"><code>Read</code> / <code>Grep</code> / <code>Glob</code> only</span><span data-l="ja"><code>Read</code> / <code>Grep</code> / <code>Glob</code> だけ</span></td>
+            <td>n/a</td>
+            <td><span data-l="en">Often broad</span><span data-l="ja">広いことが多い</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <div class="eyebrow"><span data-l="en">Quick start</span><span data-l="ja">はじめかた</span></div>
+    <h2><span data-l="en">Up and running in four commands</span><span data-l="ja">4 つのコマンドで動かす</span></h2>
+    <div class="qs">
+      <div>
+        <p class="sub" style="margin-bottom:16px"><span data-l="en">Prerequisites</span><span data-l="ja">必要なもの</span></p>
+        <ul>
+          <li><span data-l="en"><strong>macOS 13+</strong></span><span data-l="ja"><strong>macOS 13 以降</strong></span></li>
+          <li><span data-l="en"><strong>Claude Code</strong> (<code>claude</code>, logged in) for AI features. Replay with <code>--strict</code> runs without it.</span><span data-l="ja">AI 機能には、ログイン済みの <strong>Claude Code</strong>（<code>claude</code>）。<code>--strict</code> での再生には要りません。</span></li>
+          <li><span data-l="en"><strong>Node.js 18+</strong> for the Playwright driver</span><span data-l="ja">Playwright ドライバ用の <strong>Node.js 18 以降</strong></span></li>
+          <li><span data-l="en"><strong>Rust</strong> stable and <strong>npm</strong> to build from source</span><span data-l="ja">ビルドには <strong>Rust</strong> stable と <strong>npm</strong></span></li>
+        </ul>
+        <p class="note"><span data-l="en">CI: commit <code>.cc-e2e/cache/</code> and run <code>cc-e2e-studio run --strict</code>. No API key needed once asserts are hardened.</span><span data-l="ja">CI では <code>.cc-e2e/cache/</code> をコミットして <code>cc-e2e-studio run --strict</code> を実行します。assert を Harden で固定すれば API キーも要りません。</span></p>
+      </div>
+      <div class="copy-wrap">
+        <button class="copy" type="button" data-copy="qs-code"><span data-l="en">Copy</span><span data-l="ja">コピー</span></button>
+<pre id="qs-code"><span class="p">$ </span>git clone https://github.com/karamage/cc-e2e-auto.git && cd cc-e2e-auto
+<span class="p">$ </span>(cd ui && npm ci && npm run build) && cargo build --release
+<span class="p">$ </span>./target/release/cc-e2e-studio setup --chromium
+<span class="p">$ </span>./target/release/cc-e2e-studio studio examples/demo-shop --open
+
+<span class="c"># deterministic replay, no AI involved</span>
+<span class="p">$ </span>DEMO_PASSWORD=demo1234 ./target/release/cc-e2e-studio run examples/demo-shop --strict</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="security">
+  <div class="wrap">
+    <div class="eyebrow"><span data-l="en">Security</span><span data-l="ja">セキュリティ</span></div>
+    <h2><span data-l="en">Local-first, read-only AI</span><span data-l="ja">ローカル完結、AI は読み取り専用</span></h2>
+    <p class="sub"><span data-l="en">No SaaS, no database, no telemetry. Flows, recordings and analysis are plain files under <code>.cc-e2e/</code> in your repo.</span><span data-l="ja">SaaS もデータベースもテレメトリもありません。フロー、記録、解析結果は、対象リポジトリの <code>.cc-e2e/</code> に置く普通のファイルです。</span></p>
+    <div class="sec">
+      <div class="card"><h4><span data-l="en">Read-only AI</span><span data-l="ja">読み取り専用の AI</span></h4><p><span data-l="en">Every call is <code>claude -p</code> with <code>Read</code>, <code>Read,Grep,Glob</code> or no tools. Write, Edit and Bash are never granted.</span><span data-l="ja">AI はすべて <code>claude -p</code> で呼び、渡すツールは <code>Read</code>・<code>Read,Grep,Glob</code>・無しのどれかです。Write・Edit・Bash は渡しません。</span></p></div>
+      <div class="card"><h4><span data-l="en">Scoped, reviewed writes</span><span data-l="ja">範囲を限った、レビュー済みの書き込み</span></h4><p><span data-l="en">Writes go only to <code>.cc-e2e/**</code>, as diffs you approve, with a snapshot for rollback.</span><span data-l="ja">書き込みは <code>.cc-e2e/**</code> だけ。承認した差分として適用し、元に戻せるようスナップショットを取ります。</span></p></div>
+      <div class="card"><h4><span data-l="en">Secrets stay out of git</span><span data-l="ja">秘密情報は git に入れない</span></h4><p><span data-l="en"><code>${env.NAME}</code> values live in the tool home with <code>0600</code> permissions.</span><span data-l="ja"><code>${env.NAME}</code> の値は、権限 <code>0600</code> でツールホームに保存します。</span></p></div>
+      <div class="card"><h4><span data-l="en">Loopback only</span><span data-l="ja">ループバックのみ</span></h4><p><span data-l="en">The studio binds to <code>127.0.0.1</code>. No analytics, no HTTP client in the binary.</span><span data-l="ja">スタジオは <code>127.0.0.1</code> で待ち受けます。解析送信も、バイナリ内の HTTP クライアントもありません。</span></p></div>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2><span data-l="en">Stop babysitting flaky E2E suites.</span><span data-l="ja">不安定な E2E テストの子守りをやめる。</span></h2>
+    <p class="sub" style="margin:0 auto 28px"><span data-l="en">Open source under the MIT license. A star helps other engineers find it.</span><span data-l="ja">MIT ライセンスのオープンソースです。スターをもらえると、ほかのエンジニアにも届きやすくなります。</span></p>
+    <div class="cta" style="margin:0">
+      <a class="btn primary" href="https://github.com/karamage/cc-e2e-auto">⭐ <span data-l="en">Star on GitHub</span><span data-l="ja">GitHub でスターする</span></a>
+      <a class="btn" href="https://github.com/karamage/cc-e2e-auto/blob/main/docs/DESIGN.md"><span data-l="en">Design notes (JA)</span><span data-l="ja">設計メモ</span></a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <a class="brand" href="#"><img src="favicon.svg" alt="" width="22" height="22">CC E2E Studio</a>
+      <a href="https://github.com/karamage/cc-e2e-auto">GitHub</a>
+      <a href="https://github.com/karamage/cc-e2e-auto/issues">Issues</a>
+      <a href="https://github.com/karamage/cc-e2e-auto/blob/main/LICENSE">MIT License</a>
+      <a href="https://x.com/kara_mage">@kara_mage</a>
+    </div>
+    <p>
+      <span data-l="en">This is an independent project, not affiliated with, endorsed by, or sponsored by Anthropic or Microsoft. Claude is a trademark of Anthropic, PBC. Playwright is a trademark of Microsoft Corporation.</span>
+      <span data-l="ja">本プロジェクトは個人による独立したもので、Anthropic や Microsoft とは関係がなく、承認や支援も受けていません。Claude は Anthropic, PBC の商標で、Playwright は Microsoft Corporation の商標です。</span>
+    </p>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+
+    function setLang(lang) {
+      root.setAttribute("data-lang", lang);
+      root.setAttribute("lang", lang);
+      try { localStorage.setItem("cc-e2e-lang", lang); } catch (e) {}
+      renderFlow();
+    }
+    document.querySelectorAll(".lang button").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(b.getAttribute("data-set")); });
+    });
+
+    // フローの各ステップが、実行モードごとにどの色（意味）になるか
+    var steps = [
+      { k: "open",   en: "/",                                   ja: "/",                                  c: { 1: "steel",  2: "steel",  s: "steel" } },
+      { k: "click",  en: "{ role: button, name: Add latte }",   ja: "{ role: button, name: ラテを追加 }", c: { 1: "steel",  2: "steel",  s: "steel" } },
+      { k: "act",    en: "Add one croissant to the cart too",   ja: "クロワッサンも 1 つカートに入れる",  c: { 1: "ember",  2: "tide",   s: "tide" } },
+      { k: "expect", en: "{ label: Cart count, hasText: \"2\" }", ja: "{ label: カートの数, hasText: \"2\" }", c: { 1: "steel", 2: "steel", s: "steel" } },
+      { k: "act",    en: "Apply coupon code SAVE10",            ja: "クーポンコード SAVE10 を適用する",   c: { 1: "ember",  2: "tide",   s: "tide" } },
+      { k: "expect", en: "{ testId: total, hasText: \"¥720\" }", ja: "{ testId: total, hasText: \"¥720\" }", c: { 1: "steel", 2: "steel", s: "steel" } },
+      { k: "assert", en: "The confirmation shows an order number", ja: "注文確認に注文番号が表示されている", c: { 1: "orchid", 2: "orchid", s: "steel" }, hardened: { k: "expect", en: "{ testId: order-id, visible: true }", ja: "{ testId: order-id, visible: true }" } }
+    ];
+    var tags = {
+      steel:  { en: "deterministic", ja: "決定論" },
+      ember:  { en: "AI resolved → recorded", ja: "AI 解決 → 記録" },
+      tide:   { en: "cache replay", ja: "キャッシュ再生" },
+      orchid: { en: "AI judged", ja: "AI 判定" }
+    };
+    var foot = {
+      1: { en: ["2 AI resolutions", "1 AI judgment", "2 recordings saved"], ja: ["AI 解決 2 回", "AI 判定 1 回", "記録を 2 件保存"] },
+      2: { en: ["2 replays", "0 handoffs", "1 AI call"],                     ja: ["再生 2 回", "引き継ぎ 0 回", "AI 呼び出し 1 回"] },
+      s: { en: ["2 replays", "assert hardened", "0 AI calls"],               ja: ["再生 2 回", "assert を Harden 済み", "AI 呼び出し 0 回"] }
+    };
+    var run = "1";
+
+    function esc(s) { return s.replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[ch]; }); }
+
+    function renderFlow() {
+      var lang = root.getAttribute("data-lang") === "ja" ? "ja" : "en";
+      var html = "";
+      steps.forEach(function (st, i) {
+        var s = (run === "s" && st.hardened) ? st.hardened : st;
+        var c = st.c[run];
+        html += '<li data-c="' + c + '"><span class="rail"></span><span class="n">' + (i + 1) +
+          '</span><span class="s"><span class="k">- ' + s.k + ':</span> ' + esc(s[lang]) +
+          '</span><span class="tag">' + tags[c][lang] + "</span></li>";
+      });
+      document.getElementById("flow").innerHTML = html;
+      document.getElementById("flow-foot").innerHTML = foot[run][lang].map(function (t) { return "<b>" + esc(t) + "</b>"; }).join("");
+    }
+
+    document.querySelectorAll(".runs button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        run = b.getAttribute("data-run");
+        document.querySelectorAll(".runs button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+        renderFlow();
+      });
+    });
+
+    document.querySelectorAll("[data-copy]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var text = document.getElementById(b.getAttribute("data-copy")).innerText.replace(/^\$ /gm, "");
+        if (navigator.clipboard) navigator.clipboard.writeText(text);
+      });
+    });
+
+    renderFlow();
+  })();
+</script>
+</body>
+</html>
