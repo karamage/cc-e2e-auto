@@ -1,5 +1,5 @@
 // IDE の外枠: タイトルバー・アクティビティバー・タブ・下部パネル・ステータスバー・トースト・初回画面。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, Bot, Check, ChevronDown, CircleAlert, Command, FileCode2, FolderGit2, FolderOpen,
   GitBranch, Globe, Info, Keyboard, LayoutDashboard, ListChecks, PanelBottom, PanelLeft, PanelRight, Play, Plus,
@@ -109,14 +109,71 @@ function LanguageSwitcher() {
   );
 }
 
-function Logo() {
+function Logo({ size = 18, framed = false }: { size?: number; framed?: boolean }) {
+  const uid = useId();
+  const id = (name: string) => `${uid}-${name}`;
+  if (framed) {
+    const botD = 'M 12.29 22.22 L 20.49 14.02 A 1.00 1.00 0 0 1 21.91 14.02 L 23.18 15.29 A 1.00 1.00 0 0 1 23.18 16.71 L 14.98 24.91 A 1.00 1.00 0 0 1 13.56 24.91 L 12.29 23.64 A 1.00 1.00 0 0 1 12.29 22.22 Z';
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+        <defs>
+          <linearGradient id={id('bg')} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#17233d" />
+            <stop offset="55%" stopColor="#0d1426" />
+            <stop offset="100%" stopColor="#070b16" />
+          </linearGradient>
+          <linearGradient id={id('rim')} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#9cc9ff" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="#3b5a8a" stopOpacity="0.08" />
+          </linearGradient>
+          <linearGradient id={id('tide')} x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stopColor="#15aea8" />
+            <stop offset="100%" stopColor="#4eead8" />
+          </linearGradient>
+          <linearGradient id={id('steel')} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#96daff" />
+            <stop offset="100%" stopColor="#3696fc" />
+          </linearGradient>
+          <linearGradient id={id('ember')} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffdc7a" />
+            <stop offset="100%" stopColor="#f58a20" />
+          </linearGradient>
+          <clipPath id={id('bot')}>
+            <path d={botD} />
+          </clipPath>
+        </defs>
+        <rect x="1" y="1" width="30" height="30" rx="7.2" fill={`url(#${id('bg')})`} stroke={`url(#${id('rim')})`} strokeWidth="0.9" />
+        <path d={botD} fill={`url(#${id('tide')})`} />
+        <path clipPath={`url(#${id('bot')})`} d="M 14.98 7.94 L 23.18 16.14 A 1.00 1.00 0 0 1 23.18 17.56 L 21.91 18.83 A 1.00 1.00 0 0 1 20.49 18.83 L 12.29 10.63 A 1.00 1.00 0 0 1 12.29 9.21 L 13.56 7.94 A 1.00 1.00 0 0 1 14.98 7.94 Z" fill="#050a14" fillOpacity="0.42" />
+        <path d="M 14.98 7.09 L 23.18 15.29 A 1.00 1.00 0 0 1 23.18 16.71 L 21.91 17.98 A 1.00 1.00 0 0 1 20.49 17.98 L 12.29 9.78 A 1.00 1.00 0 0 1 12.29 8.36 L 13.56 7.09 A 1.00 1.00 0 0 1 14.98 7.09 Z" fill={`url(#${id('steel')})`} />
+        <path d="M 12.81 13.28 L 14.72 15.19 A 1.15 1.15 0 0 1 14.72 16.81 L 12.81 18.72 A 1.15 1.15 0 0 1 11.19 18.72 L 9.28 16.81 A 1.15 1.15 0 0 1 9.28 15.19 L 11.19 13.28 A 1.15 1.15 0 0 1 12.81 13.28 Z" fill={`url(#${id('ember')})`} />
+      </svg>
+    );
+  }
+  const botD = 'M 7.95 18.58 L 16.72 9.81 A 1.10 1.10 0 0 1 18.28 9.81 L 19.69 11.22 A 1.10 1.10 0 0 1 19.69 12.78 L 10.92 21.55 A 1.10 1.10 0 0 1 9.37 21.55 L 7.95 20.13 A 1.10 1.10 0 0 1 7.95 18.58 Z';
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-      <rect x="7.5" y="1" width="3" height="16" rx="1.5" fill="#1d3a5e" />
-      <rect x="7.5" y="1" width="3" height="8" rx="1.5" fill="#5fb3ff" />
-      <rect x="7.5" y="9" width="3" height="8" rx="1.5" fill="#ffb547" />
-      <circle cx="9" cy="5" r="2.6" fill="#0d1220" stroke="#5fb3ff" strokeWidth="1.6" />
-      <circle cx="9" cy="13" r="2.6" fill="#0d1220" stroke="#ffb547" strokeWidth="1.6" />
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+      <defs>
+        <linearGradient id={id('tide')} x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0%" stopColor="#16b2ac" />
+          <stop offset="100%" stopColor="#4eead8" />
+        </linearGradient>
+        <linearGradient id={id('steel')} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#96daff" />
+          <stop offset="100%" stopColor="#3696fc" />
+        </linearGradient>
+        <linearGradient id={id('ember')} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffdc7a" />
+          <stop offset="100%" stopColor="#f58a20" />
+        </linearGradient>
+        <clipPath id={id('bot')}>
+          <path d={botD} />
+        </clipPath>
+      </defs>
+      <path d={botD} fill={`url(#${id('tide')})`} />
+      <path clipPath={`url(#${id('bot')})`} d="M 10.92 3.30 L 19.69 12.07 A 1.10 1.10 0 0 1 19.69 13.63 L 18.28 15.04 A 1.10 1.10 0 0 1 16.72 15.04 L 7.95 6.27 A 1.10 1.10 0 0 1 7.95 4.72 L 9.37 3.30 A 1.10 1.10 0 0 1 10.92 3.30 Z" fill="#050a14" fillOpacity="0.42" />
+      <path d="M 10.92 2.45 L 19.69 11.22 A 1.10 1.10 0 0 1 19.69 12.78 L 18.28 14.19 A 1.10 1.10 0 0 1 16.72 14.19 L 7.95 5.42 A 1.10 1.10 0 0 1 7.95 3.87 L 9.37 2.45 A 1.10 1.10 0 0 1 10.92 2.45 Z" fill={`url(#${id('steel')})`} />
+      <path d="M 8.48 9.07 L 10.53 11.12 A 1.25 1.25 0 0 1 10.53 12.88 L 8.48 14.93 A 1.25 1.25 0 0 1 6.72 14.93 L 4.67 12.88 A 1.25 1.25 0 0 1 4.67 11.12 L 6.72 9.07 A 1.25 1.25 0 0 1 8.48 9.07 Z" fill={`url(#${id('ember')})`} />
     </svg>
   );
 }
@@ -441,12 +498,7 @@ export function Landing() {
     <div className="flex h-full items-center justify-center overflow-auto p-8">
       <div className="w-full max-w-xl">
         <div className="mb-8 flex items-center gap-3">
-          <svg width="40" height="40" viewBox="0 0 18 18" aria-hidden="true">
-            <rect x="7.5" y="1" width="3" height="8" rx="1.5" fill="#5fb3ff" />
-            <rect x="7.5" y="9" width="3" height="8" rx="1.5" fill="#ffb547" />
-            <circle cx="9" cy="5" r="2.6" fill="#0d1220" stroke="#5fb3ff" strokeWidth="1.4" />
-            <circle cx="9" cy="13" r="2.6" fill="#0d1220" stroke="#ffb547" strokeWidth="1.4" />
-          </svg>
+          <Logo size={42} framed />
           <div>
             <h1 className="text-[22px] font-semibold tracking-tight">{t('landing.headline')}</h1>
             <p className="text-[13px] text-mute">{t('landing.subtitle')}</p>
