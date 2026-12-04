@@ -131,6 +131,8 @@ fn init_language(cli_lang: Option<&str>) {
 }
 
 fn main() -> Result<()> {
+    // Finder から起動した .app でも node / claude を見つけられるように、スレッドを立てる前に PATH を補う
+    e2e_runtime::shell_env::ensure_user_path();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wry=warn,tao=warn".into()))
         .with_writer(std::io::stderr)

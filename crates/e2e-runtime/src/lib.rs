@@ -7,6 +7,7 @@
 //! - `app_server`: テスト対象アプリの起動・停止
 //! - `node_runtime`: Playwright ランタイムの準備
 //! - `home`: ツール自身の状態置き場
+//! - `shell_env`: GUI 起動時の PATH 補正
 
 pub mod ai;
 pub mod app_server;
@@ -17,3 +18,4 @@ pub mod node_runtime;
 pub mod prompts;
 pub mod runner;
 pub mod secrets;
+pub mod shell_env;
